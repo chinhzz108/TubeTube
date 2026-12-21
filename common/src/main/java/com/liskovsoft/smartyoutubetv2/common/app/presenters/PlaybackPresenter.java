@@ -231,6 +231,14 @@ public class PlaybackPresenter extends BasePresenter<PlaybackView> implements Pl
         return null;
     }
 
+    /** Immediately saves and flushes current playback progress to disk (used by phone lifecycle hooks). */
+    public void flushVideoStateNow() {
+        VideoStateController controller = getController(VideoStateController.class);
+        if (controller != null) {
+            controller.flushStateNow();
+        }
+    }
+
     // Core events
 
     @Override

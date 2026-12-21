@@ -82,7 +82,16 @@ public final class RustFeedCache {
             this.videoId = v.videoId;
             this.title = v.title;
             this.author = v.author;
-            this.secondTitle = v.secondTitle != null ? v.secondTitle.toString() : null;
+            String rawSecond = v.secondTitle != null ? v.secondTitle.toString() : null;
+            String pubDate = v.publishedDate != null ? v.publishedDate
+                    : (v.mediaItem != null ? v.mediaItem.getProductionDate() : null);
+            if (pubDate != null && !pubDate.isEmpty()
+                    && (rawSecond == null || !rawSecond.contains(pubDate))) {
+                rawSecond = rawSecond != null && !rawSecond.isEmpty()
+                        ? rawSecond + com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardMetaPolicy.BULLET_SEP + pubDate
+                        : pubDate;
+            }
+            this.secondTitle = rawSecond;
             this.cardImageUrl = v.cardImageUrl;
             this.badge = v.badge;
             this.channelId = v.channelId;

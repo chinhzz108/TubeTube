@@ -38,8 +38,11 @@ public class VideoStateService implements ProfileChangeListener {
     private VideoStateService(Context context) {
         mPrefs = AppPrefs.instance(context);
         mPrefs.addListener(this);
+        int highRamMax = WatchProgressPolicy.isEnhancedResumeEnabled()
+                ? WatchProgressPolicy.ENHANCED_HIGH_RAM_STATE_MAX_SIZE
+                : HIGH_RAM_STATE_MAX_SIZE;
         mStates = Helpers.createSafeLRUList(
-                Utils.isEnoughRam() ? HIGH_RAM_STATE_MAX_SIZE : LOW_RAM_STATE_MAX_SIZE);
+                Utils.isEnoughRam() ? highRamMax : LOW_RAM_STATE_MAX_SIZE);
         restoreState();
     }
 
@@ -64,8 +67,14 @@ public class VideoStateService implements ProfileChangeListener {
     }
 
     public State getByVideoId(String videoId) {
-        for (State state : mStates) {
-            if (Helpers.equals(videoId, state.video.videoId)) {
+        if (videoId == null) {
+            return null;
+        }
+
+        // Scan newest-first so the most recently saved entry always wins.
+        for (int i = mStates.size() - 1; i >= 0; i--) {
+            State state = mStates.get(i);
+            if (state != null && state.video != null && Helpers.equals(videoId, state.video.videoId)) {
                 return state;
             }
         }
@@ -125,12 +134,25 @@ public class VideoStateService implements ProfileChangeListener {
     }
 
     public void persistNow() {
+        Utils.removeCallbacks(mPersistStateInt);
         Utils.post(mPersistStateInt);
+    }
+
+    /**
+     * Cancels any pending debounced write and flushes watch progress directly to disk so pausing,
+     * backgrounding, or swiping the app out of Recents never drops recent playback timestamps.
+     */
+    public void persistNowSync() {
+        Utils.removeCallbacks(mPersistStateInt);
+        mPersistStateInt.run();
     }
 
     private void persistState() {
         // Improve memory and disc usage
-        Utils.postDelayed(mPersistStateInt, PERSIST_DELAY_MS);
+        long delayMs = WatchProgressPolicy.isEnhancedResumeEnabled()
+                ? WatchProgressPolicy.ENHANCED_PERSIST_DELAY_MS
+                : PERSIST_DELAY_MS;
+        Utils.postDelayed(mPersistStateInt, delayMs);
     }
 
     public static class State {
@@ -139,7 +161,7 @@ public class VideoStateService implements ProfileChangeListener {
         public final long positionMs;
         public final long durationMs;
         public final float speed;
-        public final long timestamp = System.currentTimeMillis();
+        public final long timestamp;
 
         public State(Video video, long positionMs) {
             this(video, positionMs, -1);
@@ -150,10 +172,15 @@ public class VideoStateService implements ProfileChangeListener {
         }
 
         public State(Video video, long positionMs, long durationMs, float speed) {
+            this(video, positionMs, durationMs, speed, System.currentTimeMillis());
+        }
+
+        public State(Video video, long positionMs, long durationMs, float speed, long timestamp) {
             this.video = video;
             this.positionMs = positionMs;
             this.durationMs = durationMs;
             this.speed = speed;
+            this.timestamp = timestamp;
         }
 
         public static State from(String spec) {
@@ -167,6 +194,7 @@ public class VideoStateService implements ProfileChangeListener {
             long positionMs = Helpers.parseLong(split, 1);
             long durationMs = Helpers.parseLong(split, 2);
             float speed = Helpers.parseFloat(split, 3);
+            long timestamp = split.length > 4 ? Helpers.parseLong(split, 4) : 0L;
 
             Video video = Video.fromString(videoId);
 
@@ -184,19 +212,24 @@ public class VideoStateService implements ProfileChangeListener {
                 video.percentWatched = (positionMs * 100f) / durationMs;
             }
 
-            return new State(video, positionMs, durationMs, speed);
+            return new State(video, positionMs, durationMs, speed, timestamp);
         }
 
         @NonNull
         @Override
         public String toString() {
-            return Helpers.merge(DELIM, video, positionMs, durationMs, speed);
+            return Helpers.merge(DELIM, video, positionMs, durationMs, speed, timestamp);
         }
 
         @Override
         public boolean equals(@Nullable Object obj) {
             if (obj instanceof State) {
-                return Helpers.equals(video, ((State) obj).video);
+                State other = (State) obj;
+                if (video != null && other.video != null
+                        && video.videoId != null && other.video.videoId != null) {
+                    return video.videoId.equals(other.video.videoId);
+                }
+                return Helpers.equals(video, other.video);
             }
 
             return false;

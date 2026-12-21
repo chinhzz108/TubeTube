@@ -381,7 +381,9 @@ public final class MiniPlayerBar {
     }
 
     private void close() {
-        PlaybackView view = PlaybackPresenter.instance(mActivity).getView();
+        PlaybackPresenter presenter = PlaybackPresenter.instance(mActivity);
+        presenter.flushVideoStateNow();
+        PlaybackView view = presenter.getView();
         MiniPlayerState.setMinimised(false);
         mVisible = false;
         mRoot.setVisibility(View.GONE);

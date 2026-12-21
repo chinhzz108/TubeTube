@@ -381,6 +381,9 @@ public class MobilePlaybackFragment extends PlaybackFragment {
     private void onAppEnteredBackground() {
         Activity act = getActivity();
         Context ctx = getContext();
+        if (ctx != null && isEngineInitialized()) {
+            PlaybackPresenter.instance(ctx).flushVideoStateNow();
+        }
         boolean inPip = isInPIPMode();
         boolean finishing = act == null || act.isFinishing();
         boolean changingConfig = act != null && act.isChangingConfigurations();
@@ -964,6 +967,9 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         super.onStop();
         Activity act = getActivity();
         Context ctx = getContext();
+        if (ctx != null && isEngineInitialized()) {
+            PlaybackPresenter.instance(ctx).flushVideoStateNow();
+        }
         boolean inPip = isInPIPMode();
         boolean finishing = act == null || act.isFinishing();
         boolean changingConfig = act != null && act.isChangingConfigurations();
@@ -1547,7 +1553,13 @@ public class MobilePlaybackFragment extends PlaybackFragment {
             mPortraitDownloadBtn.setVisibility(canDownload ? View.VISIBLE : View.GONE);
         }
 
-        mChannelView.setText(video.getAuthor() != null ? video.getAuthor() : "");
+        String fallbackDate = video.publishedDate != null ? video.publishedDate
+                : (video.mediaItem != null ? video.mediaItem.getProductionDate() : null);
+        com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardMetaPolicy.CardMeta headerMeta =
+                com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardMetaPolicy.resolve(
+                        video.author, video.getSecondTitleFull(), fallbackDate, false);
+        String channelLabel = headerMeta.channel != null ? headerMeta.channel : video.getAuthor();
+        mChannelView.setText(channelLabel != null ? channelLabel : "");
         mSubsView.setText(video.subscriberCount != null ? video.subscriberCount : "");
         mViewsView.setText(extractViews(video));
         // The stats line under the title carries views now (YouTube parity).
@@ -1752,19 +1764,26 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         if (mModernChrome != null) mModernChrome.update();
     }
 
-    /** Views/date: the first non-author segment of "Author • views • date". */
+    /** Views/date: parsed cleanly across Home, Channel, Search, and WatchNext formats. */
     private String extractViews(Video video) {
-        String second = Helpers.toString(video.getSecondTitle());
-        String author = video.getAuthor();
-        if (second != null) {
-            for (String segment : second.split(Video.TERTIARY_TEXT_DELIM)) {
-                segment = segment.trim();
-                if (!segment.isEmpty() && (author == null || !segment.equals(author.trim()))) {
-                    return segment;
-                }
-            }
+        if (video == null) {
+            return "";
         }
-        return "";
+        String fallbackDate = video.publishedDate != null ? video.publishedDate
+                : (video.mediaItem != null ? video.mediaItem.getProductionDate() : null);
+        com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardMetaPolicy.CardMeta card =
+                com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardMetaPolicy.resolve(
+                        video.author, video.getSecondTitle(), fallbackDate, false);
+        if (card.views != null) {
+            return card.views;
+        }
+        com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardMetaPolicy.CardMeta full =
+                com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardMetaPolicy.resolve(
+                        video.author, video.getSecondTitleFull(), fallbackDate, false);
+        if (full.views != null) {
+            return full.views;
+        }
+        return card.statsLine != null ? card.statsLine : "";
     }
 
     private void updateExpandIndicatorVisibility(@androidx.annotation.Nullable Video video) {
@@ -1833,14 +1852,6 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         }
     }
 
-    private static String[] secondTitleParts(CharSequence secondTitle) {
-        if (secondTitle == null) {
-            return new String[0];
-        }
-        return secondTitle.toString().replace(Video.TERTIARY_TEXT_DELIM + " LIVE", "")
-                .split(Video.TERTIARY_TEXT_DELIM);
-    }
-
     /**
      * Stats line under the title. Collapsed: "31k views  20 hr ago  #tag". Expanded: exact view
      * count + absolute upload date + up to three hashtags, as YouTube shows them. Listing cards
@@ -1853,29 +1864,26 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         }
 
         boolean expanded = mDescriptionExpanded;
-        String views = null;
-        String age = null;
+        String fallbackDate = video.publishedDate != null ? video.publishedDate
+                : (video.mediaItem != null ? video.mediaItem.getProductionDate() : null);
+        com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardMetaPolicy.CardMeta cardMeta =
+                com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardMetaPolicy.resolve(
+                        video.author, video.getSecondTitle(), fallbackDate, false);
+        com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardMetaPolicy.CardMeta fullMeta =
+                com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardMetaPolicy.resolve(
+                        video.author, video.getSecondTitleFull(), fallbackDate, false);
 
-        String[] card = secondTitleParts(video.getSecondTitle());
-        int a = card.length < 4 ? 0 : 1; // leading label (4K, Stream...) shifts the author
-        if (card.length >= a + 3) {
-            views = card[a + 1].trim();
-            age = card[a + 2].trim();
-        } else {
-            String[] meta = secondTitleParts(video.getSecondTitleFull());
-            int m = meta.length < 4 ? 0 : 1;
-            if (meta.length >= m + 3) {
-                age = meta[m + 1].trim();
-                views = meta[m + 2].trim();
-            }
-        }
-        if (views == null || views.isEmpty()) {
-            views = extractViews(video);
-        }
+        String views = cardMeta.views != null ? cardMeta.views : fullMeta.views;
+        String age = cardMeta.publishedDate != null ? cardMeta.publishedDate : fullMeta.publishedDate;
 
         if (expanded) {
             if (!TextUtils.isEmpty(mExactViews)) views = mExactViews;
             if (!TextUtils.isEmpty(mUploadDate)) age = mUploadDate;
+        } else {
+            // Even when collapsed, show metadata's exact view count / upload date whenever the
+            // originating card (e.g. Mix, Playlist, History, bare link) omitted views or date.
+            if (TextUtils.isEmpty(views) && !TextUtils.isEmpty(mExactViews)) views = mExactViews;
+            if (TextUtils.isEmpty(age) && !TextUtils.isEmpty(mUploadDate)) age = mUploadDate;
         }
 
         String tagsPart = mLastDescHashtagsAll;
@@ -1938,8 +1946,10 @@ public class MobilePlaybackFragment extends PlaybackFragment {
                         View card = LayoutInflater.from(host)
                                 .inflate(R.layout.mobile_link_card, mLinkCards, false);
                         ((TextView) card.findViewById(R.id.link_card_title)).setText(md.getTitle());
-                        String[] parts = secondTitleParts(md.getSecondTitle());
-                        String age = parts.length >= 3 ? parts[1].trim() : null;
+                        com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardMetaPolicy.CardMeta linkMeta =
+                                com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardMetaPolicy.resolve(
+                                        md.getAuthor(), md.getSecondTitle(), md.getPublishedDate(), false);
+                        String age = linkMeta.publishedDate;
                         StringBuilder sub = new StringBuilder("YouTube");
                         if (!TextUtils.isEmpty(md.getAuthor())) sub.append(" \u2022 ").append(md.getAuthor());
                         if (!TextUtils.isEmpty(age)) sub.append(" \u2022 ").append(age);

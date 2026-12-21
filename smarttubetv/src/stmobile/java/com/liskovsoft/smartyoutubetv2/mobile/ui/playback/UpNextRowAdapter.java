@@ -285,9 +285,30 @@ public class UpNextRowAdapter extends RecyclerView.Adapter<RecyclerView.ViewHold
 
         h.title.setText(video.getTitle() != null ? video.getTitle() : "");
 
-        CharSequence subtitle = video.getSecondTitle(); // "Channel • views • date"
-        h.subtitle.setText(TextUtils.isEmpty(subtitle)
-                ? (video.getAuthor() != null ? video.getAuthor() : "") : subtitle);
+        String fallbackDate = video.publishedDate != null ? video.publishedDate
+                : (video.mediaItem != null ? video.mediaItem.getProductionDate() : null);
+        com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardMetaPolicy.CardMeta meta =
+                com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardMetaPolicy.resolve(
+                        video.author, video.getSecondTitle(), fallbackDate, false);
+        if (meta.channel != null && !meta.channel.isEmpty()) {
+            h.subtitle.setText(meta.channel);
+            h.subtitle.setVisibility(View.VISIBLE);
+        } else {
+            h.subtitle.setText("");
+            h.subtitle.setVisibility(View.GONE);
+        }
+        if (h.meta != null) {
+            if (meta.statsLine != null && !meta.statsLine.isEmpty()) {
+                h.meta.setText(meta.statsLine);
+                h.meta.setVisibility(View.VISIBLE);
+            } else {
+                h.meta.setText("");
+                h.meta.setVisibility(View.GONE);
+            }
+        } else if (h.subtitle.getVisibility() != View.VISIBLE && meta.statsLine != null) {
+            h.subtitle.setText(meta.statsLine);
+            h.subtitle.setVisibility(View.VISIBLE);
+        }
 
         Context ctx = h.itemView.getContext();
         if (isContextAlive(ctx)) {
@@ -428,6 +449,7 @@ public class UpNextRowAdapter extends RecyclerView.Adapter<RecyclerView.ViewHold
         final ProgressBar progress;
         final TextView title;
         final TextView subtitle;
+        final TextView meta;
         Video boundVideo;
 
         Holder(View v) {
@@ -441,6 +463,7 @@ public class UpNextRowAdapter extends RecyclerView.Adapter<RecyclerView.ViewHold
             progress = v.findViewById(R.id.row_progress);
             title = v.findViewById(R.id.row_title);
             subtitle = v.findViewById(R.id.row_subtitle);
+            meta = v.findViewById(R.id.row_meta);
         }
     }
 }

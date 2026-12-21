@@ -60,6 +60,7 @@ public final class Video {
     public String cardImageUrl;
     public String altCardImageUrl;
     public String author;
+    public String publishedDate;
     public String badge;
     public String previewUrl;
     public float percentWatched = -1;
@@ -144,6 +145,7 @@ public final class Video {
         video.bgImageUrl = item.getBackgroundImageUrl();
         video.cardImageUrl = item.getCardImageUrl();
         video.author = item.getAuthor();
+        video.publishedDate = item.getProductionDate();
         video.percentWatched = item.getPercentWatched();
         video.startTimeSeconds = item.getStartTimeSeconds();
         video.badge = item.getBadgeText();
@@ -178,6 +180,7 @@ public final class Video {
         video.bgImageUrl = item.bgImageUrl;
         video.cardImageUrl = item.cardImageUrl;
         video.author = item.author;
+        video.publishedDate = item.publishedDate;
         video.percentWatched = item.percentWatched;
         video.badge = item.badge;
         video.hasNewContent = item.hasNewContent;
@@ -358,7 +361,10 @@ public final class Video {
         }
 
         // Skip subtitles starting with number of views (e.g. 1.4M views). Usually found in channel uploads.
-        return !TextUtils.isEmpty(result) && (!belongsToChannelUploads() || !Helpers.isNumeric(result.substring(0, 1))) ? result.trim() : null;
+        if (result != null) {
+            result = result.replaceAll("[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]", "").trim();
+        }
+        return !TextUtils.isEmpty(result) && (!belongsToChannelUploads() || !Helpers.isNumeric(result.substring(0, 1))) ? result : null;
     }
 
     /**
@@ -807,6 +813,9 @@ public final class Video {
         subscriberCount = metadata.getSubscriberCount();
         notificationStates = metadata.getNotificationStates();
         author = metadata.getAuthor();
+        if (metadata.getPublishedDate() != null) {
+            publishedDate = metadata.getPublishedDate();
+        }
         durationMs = metadata.getDurationMs();
         mediaItem = toMediaItem(); // Fix subscribe during playback (see PlayerUIController.callMediaItemObservable)
         isSynced = true;
@@ -866,6 +875,8 @@ public final class Video {
         video.metadataTitle = metadataTitle;
         video.secondTitle = secondTitle;
         video.metadataSecondTitle = metadataSecondTitle;
+        video.author = author;
+        video.publishedDate = publishedDate;
         video.percentWatched = percentWatched;
         video.cardImageUrl = cardImageUrl;
         video.fromQueue = fromQueue;

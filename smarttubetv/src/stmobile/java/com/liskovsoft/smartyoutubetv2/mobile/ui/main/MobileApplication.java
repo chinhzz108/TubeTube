@@ -37,6 +37,7 @@ import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
 import com.liskovsoft.sharedutils.rx.RxHelper;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.manager.PlayerConstants;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoStateService;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.WatchProgressPolicy;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.BrowsePresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarService;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.GeneralSettingsPresenter;
@@ -218,6 +219,7 @@ public class MobileApplication extends MainApplication {
         // crashes on RxJava UndeliverableException or uninitialized services.
         RxHelper.setupGlobalErrorHandler();
         GlobalPreferences.instance(this);
+        WatchProgressPolicy.setEnhancedResumeEnabled(true);
         VideoStateService.instance(this);
         if (GeneralData.instance(this).isProxyEnabled()) {
             try {
@@ -390,6 +392,7 @@ public class MobileApplication extends MainApplication {
         hideScreenDimmingButtonOnce();
         keepVideoSizeUnderDialogsOnce();
         defaultBackgroundPlaybackOnce();
+        defaultRememberShortVideoPositionOnce();
 
         // Ticking a context-menu item in Settings > General just enables it (in its default slot)
         // instead of popping a "Position of …" picker after every tick — a TV-remote flow that
@@ -816,6 +819,24 @@ public class MobileApplication extends MainApplication {
         SharedPreferences prefs = getSharedPreferences("mobile_player_prefs", MODE_PRIVATE);
         if (!prefs.getBoolean("background_sound_defaulted", false)) {
             prefs.edit().putBoolean("background_sound_defaulted", true).apply();
+        }
+    }
+
+    /**
+     * Enable remembering playback position for videos shorter than 6 minutes once per profile.
+     * Upstream TV defaults this to {@code false} (wiping saved progress for every video under 6 min),
+     * which breaks resume on mobile for 1–6 minute videos. {@link WatchProgressPolicy} still skips
+     * Shorts and ultra-short clips (&lt; 30s) cleanly.
+     */
+    private void defaultRememberShortVideoPositionOnce() {
+        AppPrefs appPrefs = AppPrefs.instance(this);
+        if (!"1".equals(appPrefs.getProfileData("tubetube_remember_short_pos_v1"))) {
+            PlayerTweaksData tweaks = PlayerTweaksData.instance(this);
+            if (!tweaks.isRememberPositionOfShortVideosEnabled()) {
+                tweaks.setRememberPositionOfShortVideosEnabled(true);
+                tweaks.persistNow();
+            }
+            appPrefs.setProfileData("tubetube_remember_short_pos_v1", "1");
         }
     }
 

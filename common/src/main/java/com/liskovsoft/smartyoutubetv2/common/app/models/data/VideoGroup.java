@@ -8,6 +8,7 @@ import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoStateService;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoStateService.State;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.WatchProgressPolicy;
 import com.liskovsoft.smartyoutubetv2.common.prefs.BlockedChannelData;
 
 import java.util.ArrayList;
@@ -467,10 +468,19 @@ public class VideoGroup {
         video.setGroup(this);
 
         VideoStateService stateService = VideoStateService.instance(null);
-        // Keep remote completion when an older local playback position exists.
-        if (stateService != null && video.percentWatched == -1) {
-            State state = stateService.getByVideoId(video.videoId);
-            video.sync(state);
+        if (stateService != null) {
+            if (WatchProgressPolicy.isEnhancedResumeEnabled()) {
+                State state = stateService.getByVideoId(video.videoId);
+                if (state != null) {
+                    long dur = state.durationMs > 0 ? state.durationMs : video.getDurationMs();
+                    video.percentWatched = WatchProgressPolicy.resolveCardWatchedPercent(
+                            video.percentWatched, state.positionMs, dur, video.isShorts);
+                }
+            } else if (video.percentWatched == -1) {
+                // Keep remote completion when an older local playback position exists.
+                State state = stateService.getByVideoId(video.videoId);
+                video.sync(state);
+            }
         }
 
         mVideos.add(idx, video);

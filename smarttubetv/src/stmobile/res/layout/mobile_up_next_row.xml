@@ -75,7 +75,18 @@
             android:paddingTop="4dp"
             android:textColor="#FF8F9EB2"
             android:textSize="12sp"
-            android:maxLines="2"
+            android:maxLines="1"
             android:ellipsize="end" />
+
+        <TextView
+            android:id="@+id/row_meta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="1dp"
+            android:textColor="#FF8F9EB2"
+            android:textSize="12sp"
+            android:maxLines="2"
+            android:ellipsize="end"
+            android:visibility="gone" />
     </LinearLayout>
 </LinearLayout>

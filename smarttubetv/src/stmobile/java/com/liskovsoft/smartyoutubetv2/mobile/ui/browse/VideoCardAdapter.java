@@ -458,22 +458,45 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
             holder.pressedVideo = null;
         }
         holder.title.setText(video.getTitle());
-        String rawAuthor = video.getAuthor();
-        String author = rawAuthor;
-        if (holder.style != STYLE_VIDEO && (author == null || author.isEmpty())) {
-            // Shorts/playlist tiles often carry no author; show their secondary line
-            // (view count / "View full playlist") instead.
-            CharSequence second = video.getSecondTitle();
-            author = second != null ? second.toString() : null;
-        }
-        if (holder.style == STYLE_VIDEO && author != null && !author.isEmpty()) {
-            // Second line: "196K views • 2 wk ago" (the published time was missing on cards).
-            String stats = video.getSecondTitleAfterAuthor();
-            if (stats != null) {
-                author = author + "\n" + stats;
+        String fallbackDate = video.publishedDate != null ? video.publishedDate
+                : (video.mediaItem != null ? video.mediaItem.getProductionDate() : null);
+        boolean isChannelContext = video.belongsToChannel() || video.belongsToChannelUploads();
+        VideoCardMetaPolicy.CardMeta meta = VideoCardMetaPolicy.resolve(
+                video.author, video.getSecondTitle(), fallbackDate, isChannelContext);
+        String resolvedChannel = meta.channel;
+        if (holder.style == STYLE_VIDEO) {
+            if (holder.meta != null) {
+                if (resolvedChannel != null && !resolvedChannel.isEmpty()) {
+                    holder.author.setText(resolvedChannel);
+                    holder.author.setVisibility(View.VISIBLE);
+                } else {
+                    holder.author.setText("");
+                    holder.author.setVisibility(View.GONE);
+                }
+                if (meta.statsLine != null && !meta.statsLine.isEmpty()) {
+                    holder.meta.setText(meta.statsLine);
+                    holder.meta.setVisibility(View.VISIBLE);
+                } else {
+                    holder.meta.setText("");
+                    holder.meta.setVisibility(View.GONE);
+                }
+            } else {
+                holder.author.setVisibility(View.VISIBLE);
+                holder.author.setText(meta.singleLineFallback());
+            }
+        } else {
+            // Shorts/playlist tiles only have card_author; show secondary line (views / playlist info).
+            holder.author.setVisibility(View.VISIBLE);
+            String single = meta.singleLineFallback();
+            if (single.isEmpty()) {
+                CharSequence second = video.getSecondTitle();
+                single = second != null ? second.toString() : "";
+            }
+            holder.author.setText(single);
+            if (holder.meta != null) {
+                holder.meta.setVisibility(View.GONE);
             }
         }
-        holder.author.setText(author != null ? author : "");
 
         // Duration/length badge overlaid on the thumbnail (YouTube-style). video.badge holds
         // the duration text ("12:34") for normal videos and occasionally a label ("LIVE").
@@ -497,7 +520,7 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
                     .into(holder.thumb);
         }
 
-        bindAvatar(holder, video, rawAuthor);
+        bindAvatar(holder, video, resolvedChannel);
 
         if (holder.more != null) {
             holder.more.setVisibility(mLongClick != null ? View.VISIBLE : View.GONE);
@@ -602,6 +625,20 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
      */
     public static void bindWatchedBar(ProgressBar bar, TextView badge, Video video) {
         float percent = video.percentWatched;
+        if (com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.WatchProgressPolicy.isEnhancedResumeEnabled()
+                && video.videoId != null && !video.isShorts) {
+            com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoStateService stateService =
+                    com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoStateService.instance(null);
+            if (stateService != null) {
+                com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoStateService.State state =
+                        stateService.getByVideoId(video.videoId);
+                if (state != null) {
+                    long dur = state.durationMs > 0 ? state.durationMs : video.getDurationMs();
+                    percent = com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.WatchProgressPolicy
+                            .resolveCardWatchedPercent(video.percentWatched, state.positionMs, dur, video.isShorts);
+                }
+            }
+        }
         boolean show = percent > 0 && !video.isShorts;
         // Explicit GONE branch: views are recycled.
         if (show) {
@@ -630,6 +667,7 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
         final ProgressBar progress;
         final TextView title;
         final TextView author;
+        final TextView meta;    // null on Shorts/playlist cards
         final ImageView avatar; // null on Shorts/playlist cards
         final ImageView more;   // 3-dot overflow button on standard cards
         Video boundVideo;
@@ -648,6 +686,7 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
             progress = itemView.findViewById(R.id.card_progress);
             title = itemView.findViewById(R.id.card_title);
             author = itemView.findViewById(R.id.card_author);
+            meta = itemView.findViewById(R.id.card_meta);
             avatar = itemView.findViewById(R.id.card_avatar);
             more = itemView.findViewById(R.id.card_more);
         }

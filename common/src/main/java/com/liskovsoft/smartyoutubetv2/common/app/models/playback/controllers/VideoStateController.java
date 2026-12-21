@@ -1,5 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.common.app.models.playback.controllers;
 
+import android.text.TextUtils;
+
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata;
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
@@ -9,6 +11,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.BasePlayerController;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.manager.PlayerUI;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoStateService.State;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.WatchProgressPolicy;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem;
 import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
@@ -36,7 +39,15 @@ public class VideoStateController extends BasePlayerController {
     private int mTickleCount;
     private boolean mIncognito;
     private final Runnable mUpdateHistory = this::saveState;
+    private final Runnable mDebouncedRemoteHistory = this::syncRemoteHistoryOnly;
+    private final Runnable mLocalCheckpoint = this::runLocalCheckpoint;
     private long mNewVideoTimeMs;
+    private String mActiveVideoId;
+    private String mPositionRestoredVideoId;
+    private boolean mIsSameSessionReload;
+    private long mLastRestoredPosMs;
+    private long mLastRestoreAtMs;
+    private long mLastRemoteHistorySyncMs;
     @Nullable
     private Boolean mRestoreLiveEdge;
     private long mSleepTimerStartMs;
@@ -57,22 +68,32 @@ public class VideoStateController extends BasePlayerController {
         }
 
         Utils.removeCallbacks(mUpdateHistory);
+        Utils.removeCallbacks(mDebouncedRemoteHistory);
+        Utils.removeCallbacks(mLocalCheckpoint);
 
+        boolean sameVideo = item.equals(getVideo());
         // Ensure that we aren't running on presenter init stage
         if (getPlayer() != null && getPlayer().containsMedia()) {
-            //if (!item.equals(getVideo())) { // a video might be opened twice (when remote connection enabled). Fix for that.
-
             // NOTE: even for the same videos it's good to save state (switch from embed, video reload etc)
             // Reset auto-save history timer
             mTickleCount = 0;
             // Save state of the previous video.
             // In case video opened from phone and other stuff.
             saveState();
+            if (WatchProgressPolicy.isEnhancedResumeEnabled() && getStateService() != null) {
+                getStateService().persistNowSync();
+            }
         }
 
-        if (!item.equals(getVideo())) {
+        if (!sameVideo) {
             mNewVideoTimeMs = System.currentTimeMillis();
+            mLastRemoteHistorySyncMs = 0L;
         }
+        mIsSameSessionReload = sameVideo;
+        mActiveVideoId = item.videoId;
+        mPositionRestoredVideoId = null;
+        mLastRestoredPosMs = 0L;
+        mLastRestoreAtMs = 0L;
 
         setPlayEnabled(true); // video just added
 
@@ -89,6 +110,7 @@ public class VideoStateController extends BasePlayerController {
     public boolean onPreviousClicked() {
         // Seek to the start on prev
         if (getPlayer() != null && getPlayer().getPositionMs() > BEGIN_THRESHOLD_MS) {
+            mLastRestoreAtMs = 0L;
             saveState(); // in case the user wants to go to previous video
             getPlayer().setPositionMs(100);
             mRestoreLiveEdge = false;
@@ -128,11 +150,18 @@ public class VideoStateController extends BasePlayerController {
         mTickleCount = 0;
 
         mSleepTimerStartMs = System.currentTimeMillis();
+        Video current = getVideo();
+        if (current != null && current.videoId != null && TextUtils.equals(mActiveVideoId, current.videoId)) {
+            mIsSameSessionReload = true;
+            mPositionRestoredVideoId = null;
+        }
     }
 
     @Override
     public void onEngineReleased() {
         Utils.removeCallbacks(mUpdateHistory);
+        Utils.removeCallbacks(mDebouncedRemoteHistory);
+        Utils.removeCallbacks(mLocalCheckpoint);
         if (getPlayer() == null) {
             return;
         }
@@ -141,6 +170,35 @@ public class VideoStateController extends BasePlayerController {
         if (getPlayer().containsMedia()) {
             setPlayEnabled(getPlayer().getPlayWhenReady());
             saveState();
+            if (WatchProgressPolicy.isEnhancedResumeEnabled() && getStateService() != null) {
+                getStateService().persistNowSync();
+            }
+        }
+    }
+
+    @Override
+    public void onViewPaused() {
+        if (WatchProgressPolicy.isEnhancedResumeEnabled()) {
+            flushStateNow();
+        }
+    }
+
+    /**
+     * Immediately persists current playback position locally (synchronously to disk) and triggers
+     * a YouTube server history ping when due. Safe to call from {@code onPause}, {@code onStop},
+     * {@code onAppEnteredBackground}, and {@code MiniPlayerBar.close}.
+     */
+    public void flushStateNow() {
+        if (isMutedEmbed() || getPlayer() == null || !getPlayer().containsMedia()) {
+            return;
+        }
+        savePosition(-1L);
+        if (getStateService() != null) {
+            getStateService().persistNowSync();
+        }
+        if (!isBeginEmbed()) {
+            updateHistory();
+            syncWithPlaylists();
         }
     }
 
@@ -162,7 +220,11 @@ public class VideoStateController extends BasePlayerController {
             return;
         }
 
-        if (++mTickleCount > HISTORY_UPDATE_INTERVAL_MINUTES && getPlayer().isPlaying()) {
+        if (WatchProgressPolicy.isEnhancedResumeEnabled()) {
+            if (getPlayer().isPlaying()) {
+                runLocalCheckpoint();
+            }
+        } else if (++mTickleCount > HISTORY_UPDATE_INTERVAL_MINUTES && getPlayer().isPlaying()) {
             mTickleCount = 0;
             saveState();
         }
@@ -201,11 +263,20 @@ public class VideoStateController extends BasePlayerController {
 
     @Override
     public void onSeekPositionChanged(long positionMs) {
+        mLastRestoreAtMs = 0L;
+        mRestoreLiveEdge = false;
+        if (WatchProgressPolicy.isEnhancedResumeEnabled()) {
+            if (!isMutedEmbed()) {
+                savePosition(positionMs);
+            }
+            Utils.removeCallbacks(mDebouncedRemoteHistory);
+            Utils.postDelayed(mDebouncedRemoteHistory, 2_000);
+            return;
+        }
         // Debounce history/state writes across rapid double-taps and scrubbing so seeks never
         // contend with main-thread state serialization or redundant history network pings.
         Utils.removeCallbacks(mUpdateHistory);
         Utils.postDelayed(mUpdateHistory, 2_000);
-        mRestoreLiveEdge = false;
     }
 
     @Override
@@ -241,6 +312,11 @@ public class VideoStateController extends BasePlayerController {
         showHideScreensaver(false);
         // throttle seeking calls
         Utils.removeCallbacks(mUpdateHistory);
+        Utils.removeCallbacks(mDebouncedRemoteHistory);
+
+        if (WatchProgressPolicy.isEnhancedResumeEnabled()) {
+            scheduleLocalCheckpoint();
+        }
 
         if (shouldRestoreLiveEdge()) {
             trySeekToLiveEdge();
@@ -251,6 +327,18 @@ public class VideoStateController extends BasePlayerController {
     public void onPause() {
         setPlayEnabled(false);
         showHideScreensaver(true);
+        Utils.removeCallbacks(mLocalCheckpoint);
+        if (WatchProgressPolicy.isEnhancedResumeEnabled()) {
+            if (!isMutedEmbed()) {
+                savePosition(-1L);
+                if (getStateService() != null) {
+                    getStateService().persistNowSync();
+                }
+            }
+            Utils.removeCallbacks(mDebouncedRemoteHistory);
+            Utils.postDelayed(mDebouncedRemoteHistory, 2_000);
+            return;
+        }
         // throttle seeking calls
         Utils.postDelayed(mUpdateHistory, 10_000);
     }
@@ -279,7 +367,11 @@ public class VideoStateController extends BasePlayerController {
 
     @Override
     public void onPlayEnd() {
+        Utils.removeCallbacks(mLocalCheckpoint);
         saveState();
+        if (WatchProgressPolicy.isEnhancedResumeEnabled() && getStateService() != null) {
+            getStateService().persistNowSync();
+        }
 
         // Don't enable screensaver here, or you'll brake 'screen off' logic.
         showHideScreensaver(true);
@@ -369,6 +461,8 @@ public class VideoStateController extends BasePlayerController {
     @Override
     public void onFinish() {
         Utils.removeCallbacks(mUpdateHistory);
+        Utils.removeCallbacks(mDebouncedRemoteHistory);
+        Utils.removeCallbacks(mLocalCheckpoint);
         mIncognito = false;
     }
 
@@ -392,6 +486,24 @@ public class VideoStateController extends BasePlayerController {
         }
 
         State state = getStateService().getByVideoId(item.videoId);
+        // Don't reset if doing switch from the embed to the fullscreen one
+        boolean sameVideo = item.equals(getVideo());
+
+        if (WatchProgressPolicy.isEnhancedResumeEnabled()) {
+            boolean shouldReset = WatchProgressPolicy.shouldResetOnOpen(
+                    state != null ? state.positionMs : 0L,
+                    state != null ? state.durationMs : 0L,
+                    item.isShorts,
+                    item.isLive,
+                    getPlayerTweaksData().isRememberPositionOfLiveVideosEnabled(),
+                    item.isFullLive(),
+                    sameVideo,
+                    getPlayerTweaksData().isRememberPositionOfShortVideosEnabled());
+            if (shouldReset) {
+                resetPosition(item);
+            }
+            return;
+        }
 
         // Reset position of music videos
         boolean isShort = state != null && state.durationMs < MUSIC_VIDEO_MAX_DURATION_MS
@@ -403,8 +515,6 @@ public class VideoStateController extends BasePlayerController {
             isLive = false;
         }
 
-        // Don't reset if doing switch from the embed to the fullscreen one
-        boolean sameVideo = item.equals(getVideo());
         if (sameVideo) {
             isShort = false;
         }
@@ -488,13 +598,42 @@ public class VideoStateController extends BasePlayerController {
         getPlayer().setFormat(result);
     }
 
+    private void scheduleLocalCheckpoint() {
+        Utils.removeCallbacks(mLocalCheckpoint);
+        Utils.postDelayed(mLocalCheckpoint, WatchProgressPolicy.LOCAL_CHECKPOINT_INTERVAL_MS);
+    }
+
+    private void runLocalCheckpoint() {
+        if (!WatchProgressPolicy.isEnhancedResumeEnabled()
+                || getPlayer() == null || !getPlayer().isEngineInitialized()) {
+            return;
+        }
+        if (getPlayer().isPlaying() && !isMutedEmbed()) {
+            savePosition(-1L);
+            long now = System.currentTimeMillis();
+            if (!isBeginEmbed() && WatchProgressPolicy.shouldSyncRemoteHistory(mLastRemoteHistorySyncMs, now)) {
+                updateHistory();
+                syncWithPlaylists();
+            }
+            scheduleLocalCheckpoint();
+        }
+    }
+
+    private void syncRemoteHistoryOnly() {
+        if (isMutedEmbed() || isBeginEmbed()) {
+            return;
+        }
+        updateHistory();
+        syncWithPlaylists();
+    }
+
     private void saveState() {
         // Skip mini player, but don't save for the previews (mute enabled)
         if (isMutedEmbed()) {
             return;
         }
 
-        savePosition();
+        savePosition(-1L);
 
         if (!isBeginEmbed()) {
             updateHistory();
@@ -525,7 +664,7 @@ public class VideoStateController extends BasePlayerController {
     //    getStateService().persistState();
     //}
 
-    private void savePosition() {
+    private void savePosition(long explicitPositionMs) {
         Video video = getVideo();
 
         if (video == null || getPlayer() == null || !getPlayer().containsMedia()) {
@@ -541,7 +680,48 @@ public class VideoStateController extends BasePlayerController {
             // Player is still buffering / duration unknown: never overwrite saved resume state as fully viewed.
             return;
         }
-        long positionMs = getPlayer().getPositionMs();
+        long positionMs = explicitPositionMs >= 0L ? explicitPositionMs : getPlayer().getPositionMs();
+
+        if (WatchProgressPolicy.isEnhancedResumeEnabled()) {
+            State existing = getStateService().getByVideoId(video.videoId);
+            boolean positionRestored = TextUtils.equals(mPositionRestoredVideoId, video.videoId);
+            // Extra settle guard right after async seekTo() in restorePosition() so an early
+            // onMetadata() callback cannot overwrite a restored timestamp with 0:00.
+            long minSaveMs = WatchProgressPolicy.computeMinSavePositionMs(durationMs);
+            if (mLastRestoreAtMs > 0L
+                    && (System.currentTimeMillis() - mLastRestoreAtMs) < 1_500L
+                    && mLastRestoredPosMs >= minSaveMs
+                    && positionMs < minSaveMs) {
+                return;
+            }
+            WatchProgressPolicy.SaveAction action = WatchProgressPolicy.classifySave(
+                    positionMs,
+                    durationMs,
+                    video.isLive,
+                    video.isShorts,
+                    positionRestored,
+                    existing != null && existing.positionMs > 0L);
+            switch (action) {
+                case IGNORE:
+                    return;
+                case SAVE_RESET:
+                    resetPosition(video);
+                    Playlist.instance().sync(video);
+                    return;
+                case SAVE_COMPLETED:
+                    getStateService().save(new State(video, durationMs, durationMs, getPlayer().getSpeed()));
+                    video.markFullyViewed();
+                    Playlist.instance().sync(video);
+                    return;
+                case SAVE_IN_PROGRESS:
+                    State state = new State(video, positionMs, durationMs, getPlayer().getSpeed());
+                    getStateService().save(state);
+                    video.sync(state);
+                    Playlist.instance().sync(video);
+                    return;
+            }
+        }
+
         long remainsMs = durationMs - positionMs;
         boolean isPositionActual = remainsMs > 1_000;
         boolean isLiveBroken = video.isLive && durationMs <= 30_000; // live without a history
@@ -567,6 +747,50 @@ public class VideoStateController extends BasePlayerController {
         }
 
         State state = getStateService().getByVideoId(item.videoId);
+
+        if (WatchProgressPolicy.isEnhancedResumeEnabled()) {
+            long playerDurationMs = getPlayer().getDurationMs();
+            long targetPosMs = 0L;
+            if (item.isLive) {
+                if (state == null || state.durationMs - state.positionMs < Math.max(NEAR_LIVE_EDGE_MS, getLiveThresholdMs())) {
+                    targetPosMs = Math.max(0L, playerDurationMs - getLiveBufferMs());
+                } else {
+                    targetPosMs = state.positionMs;
+                }
+            } else {
+                targetPosMs = WatchProgressPolicy.resolveResumePositionMs(
+                        state != null ? state.positionMs : 0L,
+                        state != null ? state.durationMs : 0L,
+                        state != null ? state.timestamp : 0L,
+                        item.startTimeSeconds,
+                        item.percentWatched,
+                        playerDurationMs,
+                        item.isShorts,
+                        item.isLive,
+                        mIsSameSessionReload,
+                        System.currentTimeMillis());
+            }
+
+            mPositionRestoredVideoId = item.videoId;
+            mIsSameSessionReload = false;
+            if (targetPosMs > 0L) {
+                mLastRestoredPosMs = targetPosMs;
+                mLastRestoreAtMs = System.currentTimeMillis();
+                getPlayer().setPositionMs(targetPosMs);
+            } else {
+                mLastRestoredPosMs = 0L;
+                mLastRestoreAtMs = 0L;
+            }
+
+            if (!mIsPlayBlocked) {
+                boolean playEnabled = isPlayEnabled();
+                getPlayer().setPlayWhenReady(playEnabled);
+                if (!getPlayer().isOverlayShown()) {
+                    getPlayer().showOverlay(!playEnabled);
+                }
+            }
+            return;
+        }
 
         boolean stateIsOutdated = isStateOutdated(state, item);
         if (stateIsOutdated) { // check that the user logged in
@@ -604,6 +828,18 @@ public class VideoStateController extends BasePlayerController {
                 || (video.isRemote && getRemoteControlData().isRemoteHistoryDisabled())
                 || getGeneralData().getHistoryState() == GeneralData.HISTORY_DISABLED) {
             return;
+        }
+
+        if (WatchProgressPolicy.isEnhancedResumeEnabled()) {
+            // Avoid sending YouTube server a bogus 3-second history ping before restorePosition() seeks.
+            if (!TextUtils.equals(mPositionRestoredVideoId, video.videoId)
+                    && getPlayer().getPositionMs() < WatchProgressPolicy.MIN_SAVE_POSITION_MS) {
+                State existing = getStateService().getByVideoId(video.videoId);
+                if (existing != null && existing.positionMs >= WatchProgressPolicy.MIN_SAVE_POSITION_MS) {
+                    return;
+                }
+            }
+            mLastRemoteHistorySyncMs = System.currentTimeMillis();
         }
 
         MediaServiceManager.instance().updateHistory(video, Math.max(getPlayer().getPositionMs(), 3_000)); // 0 == fully watched
