@@ -106,7 +106,7 @@ public final class MobilePlaylistManager {
                                                     List<Observable<Void>> adds = new ArrayList<>();
                                                     for (int i = 1; i < ids.size(); i++) {
                                                         adds.add(svc.addToPlaylistObserve(targetId, ids.get(i))
-                                                                .onErrorComplete());
+                                                                .onErrorResumeNext(Observable.empty()));
                                                     }
                                                     return Observable.concat(adds);
                                                 });
