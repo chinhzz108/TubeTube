@@ -37,6 +37,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.search.vineyard.Tag;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.views.SearchView;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardAdapter;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileIncognitoPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileShortsPrefs;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 
@@ -91,6 +92,10 @@ public class MobileSearchFragment extends Fragment implements SearchView {
         super.onViewCreated(view, savedInstanceState);
 
         mSearchInput = view.findViewById(R.id.search_input);
+        if (mSearchInput != null && MobileIncognitoPrefs.isEnabled(getContext())) {
+            mSearchInput.setHint(getString(R.string.mobile_incognito_title)
+                    + " · " + getString(R.string.mobile_search_hint));
+        }
         mResultsList = view.findViewById(R.id.results_list);
         mSwipeRefresh = view.findViewById(R.id.swipe_refresh);
         mSuggestionsList = view.findViewById(R.id.suggestions_list);
@@ -251,8 +256,9 @@ public class MobileSearchFragment extends Fragment implements SearchView {
     @Override
     public void setTagsProvider(MediaServiceSearchTagProvider provider) {
         mTagsProvider = provider;
-        // Empty box on a fresh screen: offer recent searches (long-press one to remove it).
-        if (mSearchInput != null && mSearchInput.getText().length() == 0 && !mSearchSubmitted) {
+        // Empty box on a fresh screen: offer recent searches unless Incognito Mode is active.
+        if (mSearchInput != null && mSearchInput.getText().length() == 0 && !mSearchSubmitted
+                && !MobileIncognitoPrefs.isEnabled(getContext())) {
             mWantSuggestions = true;
             loadSuggestions("");
         }

@@ -10,17 +10,22 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Parcelable;
+import android.text.Editable;
+import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -33,15 +38,20 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.bumptech.glide.Glide;
+import com.liskovsoft.mediaserviceinterfaces.ContentService;
+import com.liskovsoft.mediaserviceinterfaces.MediaItemService;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 import com.liskovsoft.mediaserviceinterfaces.oauth.Account;
+import com.liskovsoft.sharedutils.rx.RxHelper;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.BrowseSection;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsGroup;
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.SimpleMediaItem;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.models.errors.CategoryEmptyError;
 import com.liskovsoft.smartyoutubetv2.common.app.models.errors.ErrorFragmentData;
 import com.liskovsoft.smartyoutubetv2.common.app.models.errors.SignInError;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoStateService;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.BrowsePresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SignInPresenter;
@@ -49,19 +59,27 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.AccountSelec
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.AccountSettingsPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.views.BrowseView;
 import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
+import com.liskovsoft.smartyoutubetv2.common.prefs.GeneralData;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.mobile.nativecore.RustFeedCache;
 import com.liskovsoft.smartyoutubetv2.mobile.nativecore.TubeTubeRustBridge;
 import com.liskovsoft.smartyoutubetv2.mobile.notifications.NotificationLiveRefresher;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.MobileOfflineActivity;
+import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineDialogs;
+import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineDownloads;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineSupport;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiMotion;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.SwipeInterceptLinearLayout;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs.MobilePlaylistManager;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.main.AppResumeRecoveryPolicy;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.main.MobileApplication;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDataSaverPrefs;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileIncognitoPrefs;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileInlinePreviewPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileNotificationPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileShortsPrefs;
 import com.liskovsoft.smartyoutubetv2.tv.R;
+import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
 
 import java.nio.charset.Charset;
 import java.util.ArrayList;
@@ -94,6 +112,14 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
     private TextView mToolbarTitle;
     private ImageView mAccountView;
     private View mNotificationsBadge;
+    private TextView mIncognitoBanner;
+    private View mHistoryToolbar;
+    private EditText mHistorySearchInput;
+    private TextView mBtnHistoryPause;
+    private View mBtnHistoryClear;
+    private View mPlaylistsToolbar;
+    private final List<Video> mFullHistoryVideos = new ArrayList<>();
+    private String mHistoryQuery = "";
     private HorizontalScrollView mSectionStrip;
     private LinearLayout mSectionPillsContainer;
 
@@ -200,20 +226,68 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
             });
         }
         updateNotificationsBadge();
+        updateIncognitoBanner();
+        updateHistoryPauseButton();
 
         view.findViewById(R.id.btn_search).setOnClickListener(v -> {
             KakashiMotion.hapticTick(v);
             SearchPresenter.instance(getContext()).startSearch(null);
         });
 
-        // Account switcher: tap cycles accounts, long-press opens account management.
+        // Account quick menu: Switch account, 1-tap Incognito Mode, Account settings.
         mAccountView = view.findViewById(R.id.btn_account);
-        mAccountView.setOnClickListener(v ->
-                AccountSelectionPresenter.instance(getContext()).nextAccountOrDialog());
+        mAccountView.setOnClickListener(v -> showAccountQuickMenu());
         mAccountView.setOnLongClickListener(v -> {
             AccountSettingsPresenter.instance(getContext()).show();
             return true;
         });
+
+        mIncognitoBanner = view.findViewById(R.id.incognito_banner);
+        if (mIncognitoBanner != null) {
+            mIncognitoBanner.setOnClickListener(v -> {
+                if (getContext() == null) return;
+                MobileIncognitoPrefs.setEnabled(getContext(), false);
+                updateIncognitoBanner();
+                Toast.makeText(getContext(), R.string.mobile_incognito_disabled_toast, Toast.LENGTH_SHORT).show();
+            });
+        }
+        updateIncognitoBanner();
+
+        mHistoryToolbar = view.findViewById(R.id.history_toolbar);
+        mHistorySearchInput = view.findViewById(R.id.history_search_input);
+        mBtnHistoryPause = view.findViewById(R.id.btn_history_pause);
+        mBtnHistoryClear = view.findViewById(R.id.btn_history_clear);
+        if (mHistorySearchInput != null) {
+            mHistorySearchInput.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                @Override public void afterTextChanged(Editable s) {
+                    mHistoryQuery = s != null ? s.toString() : "";
+                    applyHistoryFilter();
+                }
+            });
+        }
+        if (mBtnHistoryPause != null) {
+            mBtnHistoryPause.setOnClickListener(v -> toggleHistoryPaused());
+        }
+        if (mBtnHistoryClear != null) {
+            mBtnHistoryClear.setOnClickListener(v -> confirmClearWatchHistory());
+        }
+
+        mPlaylistsToolbar = view.findViewById(R.id.playlists_toolbar);
+        View managePlaylistsBtn = view.findViewById(R.id.btn_playlists_manage);
+        if (managePlaylistsBtn != null) {
+            managePlaylistsBtn.setOnClickListener(v -> {
+                if (getContext() == null) return;
+                KakashiMotion.hapticTick(v);
+                MobilePlaylistManager.showManagePlaylistsDialog(getContext(), null, () -> {
+                    if (isAdded() && mPresenter != null && mCurrentSectionId == MediaGroup.TYPE_USER_PLAYLISTS) {
+                        mMemoryCache.invalidate(accountTag(), MediaGroup.TYPE_USER_PLAYLISTS);
+                        mPresenter.refresh(false);
+                    }
+                });
+            });
+        }
         MediaServiceManager.instance().addAccountListener(this);
         mLastAccountTag = accountTag();
         updateAccountIcon();
@@ -304,6 +378,8 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
             }
         }
         updateNotificationsBadge();
+        updateIncognitoBanner();
+        updateHistoryPauseButton();
         final long resumeEpoch = MobileApplication.getResumeEpoch();
         final boolean returningFromBackground = resumeEpoch != mHandledResumeEpoch;
         final long bgMs = returningFromBackground ? MobileApplication.getLastBackgroundDurationMs() : 0L;
@@ -391,6 +467,10 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
     @Override
     public void onPause() {
         super.onPause();
+        mCacheHandler.removeCallbacks(mTriggerInlinePreview);
+        if (mGridAdapter != null) {
+            mGridAdapter.clearActivePreview();
+        }
         if (mPresenter != null) {
             mPresenter.onViewPaused();
         }
@@ -434,6 +514,13 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         mToolbarTitle = null;
         mAccountView = null;
         mNotificationsBadge = null;
+        mIncognitoBanner = null;
+        mHistoryToolbar = null;
+        mHistorySearchInput = null;
+        mBtnHistoryPause = null;
+        mBtnHistoryClear = null;
+        mPlaylistsToolbar = null;
+        mFullHistoryVideos.clear();
         mSectionStrip = null;
         mSectionPillsContainer = null;
         mBottomNavBar = null;
@@ -654,6 +741,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         mCacheHandler.removeCallbacks(mFlushGridCache);
         updateBottomNavSelection(section.getId());
         updateSectionPillSelection(section.getId());
+        updateSectionToolbars(section.getId());
         if (mToolbarTitle != null) {
             mToolbarTitle.setText(section.getTitle());
         }
@@ -734,6 +822,8 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         if (section.getId() == MediaGroup.TYPE_NOTIFICATIONS && getContext() != null) {
             MobileNotificationPrefs.markAllRead(getContext());
             updateNotificationsBadge();
+        updateIncognitoBanner();
+        updateHistoryPauseButton();
             triggerLiveNotificationsRefresh();
         }
         if (changed && mContentList != null) {
@@ -1095,6 +1185,17 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
                 if (mGridAdapter != null) mGridAdapter.clear();
                 mCurrentGridGroup = null;
                 hideEmptyMessage();
+                if (mCurrentSectionId == MediaGroup.TYPE_HISTORY) {
+                    mFullHistoryVideos.clear();
+                    if (!group.isEmpty() && mGridAdapter != null) {
+                        List<Video> replaced = filterVideos(group.getVideos());
+                        mFullHistoryVideos.addAll(replaced);
+                        mCurrentGridGroup = group;
+                        applyHistoryFilter();
+                        recordLiveGridForCache(replaced);
+                    }
+                    break;
+                }
                 if (!group.isEmpty() && mGridAdapter != null) {
                     List<Video> replaced = filterVideos(group.getVideos());
                     mCurrentGridGroup = group;
@@ -1141,6 +1242,15 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
                     mCurrentGridGroup = group;
                     if (mCurrentSectionId == MediaGroup.TYPE_HISTORY) {
                         mHistoryInvalidatedWhileActive = false;
+                        mFullHistoryVideos.clear();
+                        mFullHistoryVideos.addAll(clean);
+                        if (!TextUtils.isEmpty(mHistoryQuery)) {
+                            mShowingCachedSnapshot = false;
+                            mAwaitingLiveSwrSwap = false;
+                            applyHistoryFilter();
+                            recordLiveGridForCache(clean);
+                            break;
+                        }
                     }
                     long liveFp = TubeTubeRustBridge.feedFingerprintVideos(clean);
                     boolean unchangedCached = mShowingCachedSnapshot
@@ -1331,6 +1441,8 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
                 mPresenter.refresh(false);
             }
             updateNotificationsBadge();
+        updateIncognitoBanner();
+        updateHistoryPauseButton();
         });
     }
 
@@ -1636,8 +1748,231 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
     };
 
     private final VideoCardAdapter.OnVideoAction mVideoLongClick = video -> {
+        if (video == null || getContext() == null) {
+            return;
+        }
+        if (mCurrentSectionId == MediaGroup.TYPE_HISTORY) {
+            showHistoryItemActions(video);
+            return;
+        }
+        if (VideoCardAdapter.styleOf(video) == VideoCardAdapter.STYLE_PLAYLIST
+                && OfflineSupport.isSupported()) {
+            showPlaylistCardActions(video);
+            return;
+        }
         if (mPresenter != null) {
             mPresenter.onVideoItemLongClicked(video);
+        }
+    };
+
+    private void showAccountQuickMenu() {
+        if (getContext() == null) return;
+        boolean incognito = MobileIncognitoPrefs.isEnabled(getContext());
+        CharSequence[] items = new CharSequence[] {
+                getString(R.string.mobile_account_hint),
+                getString(incognito ? R.string.mobile_incognito_turn_off : R.string.mobile_incognito_turn_on),
+                getString(R.string.settings_accounts)
+        };
+        OfflineDialogs.builder(getContext())
+                .setItems(items, (d, which) -> {
+                    if (getContext() == null) return;
+                    if (which == 0) {
+                        AccountSelectionPresenter.instance(getContext()).nextAccountOrDialog();
+                    } else if (which == 1) {
+                        boolean next = !MobileIncognitoPrefs.isEnabled(getContext());
+                        MobileIncognitoPrefs.setEnabled(getContext(), next);
+                        updateIncognitoBanner();
+                        Toast.makeText(getContext(),
+                                next ? R.string.mobile_incognito_enabled_toast : R.string.mobile_incognito_disabled_toast,
+                                Toast.LENGTH_SHORT).show();
+                    } else {
+                        AccountSettingsPresenter.instance(getContext()).show();
+                    }
+                })
+                .show();
+    }
+
+    private void updateIncognitoBanner() {
+        if (mIncognitoBanner == null || getContext() == null) return;
+        boolean on = MobileIncognitoPrefs.isEnabled(getContext());
+        mIncognitoBanner.setVisibility(on ? View.VISIBLE : View.GONE);
+    }
+
+    private void updateSectionToolbars(int sectionId) {
+        if (mHistoryToolbar != null) {
+            boolean isHistory = sectionId == MediaGroup.TYPE_HISTORY;
+            mHistoryToolbar.setVisibility(isHistory ? View.VISIBLE : View.GONE);
+            if (!isHistory && mHistorySearchInput != null && mHistorySearchInput.length() > 0) {
+                mHistorySearchInput.setText("");
+                mHistoryQuery = "";
+            }
+            if (isHistory) {
+                updateHistoryPauseButton();
+            }
+        }
+        if (mPlaylistsToolbar != null) {
+            mPlaylistsToolbar.setVisibility(sectionId == MediaGroup.TYPE_USER_PLAYLISTS ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void updateHistoryPauseButton() {
+        if (mBtnHistoryPause == null || getContext() == null) return;
+        boolean paused = GeneralData.instance(getContext()).getHistoryState() == GeneralData.HISTORY_DISABLED;
+        mBtnHistoryPause.setText(paused ? R.string.mobile_history_resume : R.string.mobile_history_pause);
+        mBtnHistoryPause.setSelected(paused);
+    }
+
+    private void toggleHistoryPaused() {
+        if (getContext() == null) return;
+        GeneralData gd = GeneralData.instance(getContext());
+        boolean currentlyPaused = gd.getHistoryState() == GeneralData.HISTORY_DISABLED;
+        boolean nextPaused = !currentlyPaused;
+        gd.setHistoryState(nextPaused ? GeneralData.HISTORY_DISABLED : GeneralData.HISTORY_AUTO);
+        ContentService cs = YouTubeServiceManager.instance().getContentService();
+        if (cs != null) {
+            RxHelper.runAsyncUser(() -> cs.enableHistory(!nextPaused));
+        }
+        updateHistoryPauseButton();
+        Toast.makeText(getContext(),
+                nextPaused ? R.string.mobile_history_paused_toast : R.string.mobile_history_resumed_toast,
+                Toast.LENGTH_SHORT).show();
+    }
+
+    private void confirmClearWatchHistory() {
+        if (getContext() == null) return;
+        OfflineDialogs.builder(getContext())
+                .setTitle(R.string.mobile_history_clear_all)
+                .setMessage(R.string.mobile_history_clear_confirm)
+                .setPositiveButton(R.string.mobile_history_clear_all, (d, w) -> {
+                    if (getContext() == null) return;
+                    MediaServiceManager.instance().clearHistory(getContext(), () -> {
+                        if (!isAdded()) return;
+                        mFullHistoryVideos.clear();
+                        if (mGridAdapter != null && mCurrentSectionId == MediaGroup.TYPE_HISTORY) {
+                            mGridAdapter.clear();
+                        }
+                        mMemoryCache.invalidate(accountTag(), MediaGroup.TYPE_HISTORY);
+                        Toast.makeText(getContext(), R.string.mobile_history_cleared_toast, Toast.LENGTH_SHORT).show();
+                        showFriendlyEmptyStateIfNeeded();
+                    });
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void applyHistoryFilter() {
+        if (mCurrentSectionId != MediaGroup.TYPE_HISTORY || mGridAdapter == null) return;
+        if (mFullHistoryVideos.isEmpty() && mGridAdapter.getItemCount() > 0) {
+            mFullHistoryVideos.addAll(mGridAdapter.snapshotVideos());
+        }
+        List<Video> filtered = HistoryFilterPolicy.filter(mFullHistoryVideos, mHistoryQuery);
+        mGridAdapter.setVideos(filtered);
+    }
+
+    private void showHistoryItemActions(@NonNull Video video) {
+        if (getContext() == null) return;
+        CharSequence[] items = new CharSequence[] {
+                getString(R.string.mobile_history_remove_item),
+                getString(R.string.mobile_player_more)
+        };
+        OfflineDialogs.builder(getContext())
+                .setTitle(video.getTitle())
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        removeSingleHistoryItem(video);
+                    } else if (mPresenter != null) {
+                        mPresenter.onVideoItemLongClicked(video);
+                    }
+                })
+                .show();
+    }
+
+    private void removeSingleHistoryItem(@NonNull Video video) {
+        if (getContext() == null) return;
+        if (video.videoId != null) {
+            VideoStateService.instance(getContext()).removeByVideoId(video.videoId);
+        }
+        if (video.mediaItem != null && !TextUtils.isEmpty(video.mediaItem.getFeedbackToken())) {
+            MediaItemService svc = YouTubeServiceManager.instance().getMediaItemService();
+            if (svc != null) {
+                RxHelper.execute(svc.markAsNotInterestedObserve(video.mediaItem.getFeedbackToken()));
+            }
+        }
+        mFullHistoryVideos.remove(video);
+        if (mGridAdapter != null) {
+            List<Video> one = new ArrayList<>(1);
+            one.add(video);
+            mGridAdapter.remove(one);
+        }
+        mMemoryCache.invalidate(accountTag(), MediaGroup.TYPE_HISTORY);
+        Toast.makeText(getContext(), R.string.mobile_history_removed_toast, Toast.LENGTH_SHORT).show();
+    }
+
+    private void showPlaylistCardActions(@NonNull Video playlistVideo) {
+        Activity act = getActivity();
+        if (act == null) return;
+        CharSequence[] items = new CharSequence[] {
+                getString(R.string.mobile_offline_download_playlist),
+                getString(R.string.mobile_player_more)
+        };
+        OfflineDialogs.builder(act)
+                .setTitle(playlistVideo.getTitle())
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        downloadPlaylistCard(act, playlistVideo);
+                    } else if (mPresenter != null) {
+                        mPresenter.onVideoItemLongClicked(playlistVideo);
+                    }
+                })
+                .show();
+    }
+
+    private void downloadPlaylistCard(@NonNull Activity activity, @NonNull Video playlistVideo) {
+        ContentService cs = YouTubeServiceManager.instance().getContentService();
+        if (cs == null) return;
+        Toast.makeText(activity, R.string.mobile_offline_playlist_fetching, Toast.LENGTH_SHORT).show();
+        RxHelper.execute(
+                cs.getGroupObserve(playlistVideo.mediaItem != null
+                        ? playlistVideo.mediaItem : SimpleMediaItem.from(playlistVideo)),
+                mg -> {
+                    if (!isAdded() || mg == null) return;
+                    VideoGroup vg = VideoGroup.from(mg);
+                    OfflineDownloads.savePlaylistWithNotice(activity,
+                            vg != null ? vg.getVideos() : null, playlistVideo.getTitle());
+                },
+                err -> {
+                    if (isAdded()) {
+                        Toast.makeText(activity, R.string.mobile_offline_playlist_empty, Toast.LENGTH_SHORT).show();
+                    }
+                });
+    }
+
+    private final Runnable mTriggerInlinePreview = () -> {
+        if (!isAdded() || !isResumed() || mContentList == null || mGridAdapter == null || getContext() == null) {
+            return;
+        }
+        RecyclerView.LayoutManager lm = mContentList.getLayoutManager();
+        if (!(lm instanceof LinearLayoutManager)) {
+            return;
+        }
+        int pos = ((LinearLayoutManager) lm).findFirstCompletelyVisibleItemPosition();
+        if (pos < 0) {
+            pos = ((LinearLayoutManager) lm).findFirstVisibleItemPosition();
+        }
+        Video v = mGridAdapter.getVideoAt(pos);
+        if (v == null) {
+            mGridAdapter.clearActivePreview();
+            return;
+        }
+        boolean[] net = MobileDataSaverPrefs.inspectActiveNetwork(getContext());
+        boolean onCellular = net[0] && net[1];
+        boolean dataSaver = MobileDataSaverPrefs.isEnabled(getContext());
+        int mode = MobileInlinePreviewPrefs.getMode(getContext());
+        if (InlinePreviewPolicy.shouldAutoPreview(
+                mode, onCellular, dataSaver, !TextUtils.isEmpty(v.previewUrl), v.isShorts, v.isLive)) {
+            mGridAdapter.setActivePreviewPosition(pos);
+        } else {
+            mGridAdapter.clearActivePreview();
         }
     };
 
@@ -1651,6 +1986,16 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
     };
 
     private final RecyclerView.OnScrollListener mGridScrollListener = new RecyclerView.OnScrollListener() {
+        @Override
+        public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
+            mCacheHandler.removeCallbacks(mTriggerInlinePreview);
+            if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                mCacheHandler.postDelayed(mTriggerInlinePreview, 450L);
+            } else if (mGridAdapter != null) {
+                mGridAdapter.clearActivePreview();
+            }
+        }
+
         @Override
         public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
             if (dy <= 0 || mProgressShowing || mGridAdapter == null) {

@@ -148,6 +148,8 @@ public class MobilePlaybackFragment extends PlaybackFragment {
     private TextView mPortraitSubscribeBtn;
     private TextView mPortraitDownloadBtn;
     private TextView mPortraitQualityBtn;
+    private View mPortraitTranscriptBtn;
+    private AmbientModeController mAmbientMode;
     private View mPortraitHeaderBlock;
     private ImageView mPortraitAvatarView;
     private String mRawLikeCount;
@@ -835,6 +837,9 @@ public class MobilePlaybackFragment extends PlaybackFragment {
             ensureVideoSurfaceVisible();
         }
         if (mModernChrome != null) mModernChrome.start();
+        if (mAmbientMode != null && mLayoutState == 1) {
+            mAmbientMode.start();
+        }
         if (!mBackgroundAudioOnly && !MiniPlayerState.isMinimised()) {
             mAdaptiveQuality.start();
             SingleVideoDiskCache.onPlayerForegroundChanged(true, "onResume");
@@ -943,6 +948,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         mChromeHandler.removeCallbacks(mShortsLoopPoll);
         mChromeHandler.removeCallbacks(mShortsLoopTimeout);
         if (mModernChrome != null) mModernChrome.stop();
+        if (mAmbientMode != null) mAmbientMode.stop();
         if (mHoldSpeed != null) mHoldSpeed.release();
         if (mSwipe != null) mSwipe.cancel();
         if (mPinch != null) mPinch.cancelGesture();
@@ -962,6 +968,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
     @Override
     public void onStop() {
         mAdaptiveQuality.stop();
+        if (mAmbientMode != null) mAmbientMode.stop();
         SingleVideoDiskCache.onPlayerForegroundChanged(false, "onStop");
         mChromeHandler.removeCallbacks(mRetryVideoRestore);
         super.onStop();
@@ -1032,6 +1039,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         }
         initPanelViews();
         mLiveChat.bind(getActivity());
+        mLiveChat.setVideoId(cur != null ? cur.videoId : null);
         mLiveChat.setReceiver(chatReceiver);
         updateLiveChatEntryLabel();
         applyMobileLayout();
@@ -1049,6 +1057,10 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         if (mModernChrome != null) {
             mModernChrome.destroy();
             mModernChrome = null;
+        }
+        if (mAmbientMode != null) {
+            mAmbientMode.destroy();
+            mAmbientMode = null;
         }
         if (mSwipe != null) {
             mSwipe.destroy();
@@ -1123,6 +1135,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         boolean sameVideo = current != null && sLiveChatVideoId != null
                 && TextUtils.equals(current.videoId, sLiveChatVideoId);
         if (!mLiveChat.isActive() && sLiveChatReceiver != null && sameVideo && !MiniPlayerState.isMinimised()) {
+            mLiveChat.setVideoId(sLiveChatVideoId);
             mLiveChat.setReceiver(sLiveChatReceiver); // re-expanded from the mini-player
         }
         mLiveChat.layout(portraitPanel, hasVideo && !strip && !inPip,
@@ -2956,6 +2969,9 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         // Before the unchanged-state early return: PIP entry/exit and a style change don't change
         // the layout state but do change whether the modern controls belong on screen.
         applyCutoutPadding();
+        if (mPortraitTranscriptBtn != null) {
+            mPortraitTranscriptBtn.setVisibility(video != null && !video.isLive ? View.VISIBLE : View.GONE);
+        }
         if (mModernChrome != null) {
             mModernChrome.applyOrientation(!portrait);
             mModernChrome.sync();
@@ -3072,6 +3088,16 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         }
         set.applyTo(mRoot);
         applyCutoutPadding();
+        if (mPortraitTranscriptBtn != null) {
+            mPortraitTranscriptBtn.setVisibility(video != null && !video.isLive ? View.VISIBLE : View.GONE);
+        }
+        if (mAmbientMode != null) {
+            if (layoutState == 1 && isResumed()) {
+                mAmbientMode.start();
+            } else {
+                mAmbientMode.stop();
+            }
+        }
         if (mModernChrome != null) {
             mModernChrome.applyOrientation(!portrait);
             mModernChrome.sync();
@@ -4305,8 +4331,39 @@ public class MobilePlaybackFragment extends PlaybackFragment {
                 }
             });
         }
-        bindPanelAction(activity, R.id.mobile_video_queue_btn, R.id.action_playback_queue);
+        View queueBtn = activity.findViewById(R.id.mobile_video_queue_btn);
+        if (queueBtn != null) {
+            queueBtn.setOnClickListener(v -> {
+                KakashiMotion.hapticTick(v);
+                MobileQueueSheet.show(activity);
+            });
+        }
+        mPortraitTranscriptBtn = activity.findViewById(R.id.mobile_video_transcript_btn);
+        if (mPortraitTranscriptBtn != null) {
+            mPortraitTranscriptBtn.setOnClickListener(v -> {
+                KakashiMotion.hapticTick(v);
+                Video cur = currentVideo();
+                if (cur != null && !TextUtils.isEmpty(cur.videoId) && !cur.isLive) {
+                    MobileTranscriptSheet.show(activity, cur, getPositionMs(), pos -> {
+                        setPositionMs(pos);
+                        setPlayWhenReady(true);
+                    });
+                }
+            });
+        }
         bindPanelAction(activity, R.id.mobile_video_comments_card, R.id.action_chat);
+
+        if (mAmbientMode == null) {
+            mAmbientMode = new AmbientModeController(new AmbientModeController.Host() {
+                @Override public Context getContext() { return MobilePlaybackFragment.this.getContext(); }
+                @Override public View getPlayerRootView() { return getView(); }
+                @Override public boolean isPortraitPlayingVisible() {
+                    return isResumed() && mLayoutState == 1 && !mBackgroundAudioOnly
+                            && isEngineInitialized() && getPlayWhenReady();
+                }
+            });
+        }
+        mAmbientMode.attach(activity.findViewById(R.id.mobile_ambient_glow));
 
         // Detach the header block into UpNextRowAdapter item #0 so swiping up to browse recommended
         // videos smoothly scrolls Title, Description, Channel, Action pills, and Comments away
@@ -4328,6 +4385,16 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         initCutoutGuard(activity);
 
         return true;
+    }
+
+    void refreshAmbientMode() {
+        if (mAmbientMode == null) return;
+        mAmbientMode.refreshVisibility();
+        if (mLayoutState == 1 && isResumed()) {
+            mAmbientMode.start();
+        } else {
+            mAmbientMode.stop();
+        }
     }
 
     private void bindPanelAction(Activity activity, int viewId, int actionId) {

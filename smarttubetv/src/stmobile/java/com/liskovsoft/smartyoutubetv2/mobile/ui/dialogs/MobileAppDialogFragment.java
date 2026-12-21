@@ -79,6 +79,13 @@ public class MobileAppDialogFragment extends Fragment implements AppDialogView {
     private SheetDragDismissHelper mHeaderDrag;
     private View mOptionsContainer;
     private View mComposerBar;
+    private View mCommentSortBar;
+    private TextView mCommentSortTop;
+    private TextView mCommentSortNewest;
+    private int mCommentSortMode = CommentSortPolicy.SORT_TOP;
+    private String mTopSortToken;
+    private String mNewestSortToken;
+    private String mCustomNextToken;
     private View mReplyBanner;
     private TextView mReplyTargetText;
     private ImageView mComposerAvatar;
@@ -123,6 +130,15 @@ public class MobileAppDialogFragment extends Fragment implements AppDialogView {
         mHeader = view.findViewById(R.id.dialog_header);
         mOptionsContainer = view.findViewById(R.id.options_container);
         mComposerBar = view.findViewById(R.id.comment_composer_bar);
+        mCommentSortBar = view.findViewById(R.id.comment_sort_bar);
+        mCommentSortTop = view.findViewById(R.id.comment_sort_top);
+        mCommentSortNewest = view.findViewById(R.id.comment_sort_newest);
+        if (mCommentSortTop != null) {
+            mCommentSortTop.setOnClickListener(v -> switchCommentSort(CommentSortPolicy.SORT_TOP));
+        }
+        if (mCommentSortNewest != null) {
+            mCommentSortNewest.setOnClickListener(v -> switchCommentSort(CommentSortPolicy.SORT_NEWEST));
+        }
         mReplyBanner = view.findViewById(R.id.comment_reply_banner);
         mReplyTargetText = view.findViewById(R.id.comment_reply_target_text);
         mComposerAvatar = view.findViewById(R.id.comment_composer_avatar);
@@ -305,6 +321,13 @@ public class MobileAppDialogFragment extends Fragment implements AppDialogView {
         if (mComposerBar != null) {
             mComposerBar.setVisibility(View.GONE);
         }
+        if (mCommentSortBar != null) {
+            mCommentSortBar.setVisibility(View.GONE);
+        }
+        mCommentSortMode = CommentSortPolicy.SORT_TOP;
+        mTopSortToken = null;
+        mNewestSortToken = null;
+        mCustomNextToken = null;
         // Leaving a comments view for an options dialog: detach comment receivers, scroll listener,
         // status text, and restore the options adapter cleanly.
         if (mInlineReceiver != null) {
@@ -506,10 +529,129 @@ public class MobileAppDialogFragment extends Fragment implements AppDialogView {
 
         showStatus(receiver.getLoadingMessage());
         setupCommentComposerBar();
+        setupCommentSortBar();
 
         attachCommentsCallback(receiver);
 
         receiver.onStart();
+    }
+
+    private void setupCommentSortBar() {
+        mCommentSortMode = CommentSortPolicy.SORT_TOP;
+        mTopSortToken = null;
+        mNewestSortToken = null;
+        mCustomNextToken = null;
+        if (mCommentSortBar == null) {
+            return;
+        }
+        boolean show = mParentComments == null && !TextUtils.isEmpty(mCommentsVideoId);
+        mCommentSortBar.setVisibility(show ? View.VISIBLE : View.GONE);
+        updateCommentSortChips();
+        if (show) {
+            final String targetVideoId = mCommentsVideoId;
+            MobileCommentsLoader.fetchSortTokensAndBadges(targetVideoId, (badges, topTok, newestTok) -> {
+                if (!isAdded() || !TextUtils.equals(targetVideoId, mCommentsVideoId)) {
+                    return;
+                }
+                mTopSortToken = topTok;
+                mNewestSortToken = newestTok;
+                if (mCommentsAdapter != null && !badges.isEmpty()) {
+                    mCommentsAdapter.mergeBadges(badges);
+                }
+            });
+        }
+    }
+
+    private void updateCommentSortChips() {
+        if (mCommentSortTop == null || mCommentSortNewest == null || getContext() == null) {
+            return;
+        }
+        boolean topSelected = mCommentSortMode == CommentSortPolicy.SORT_TOP;
+        int selectedText = ContextCompat.getColor(getContext(), R.color.mobile_accent);
+        int normalText = ContextCompat.getColor(getContext(), R.color.mobile_text_secondary);
+        mCommentSortTop.setTextColor(topSelected ? selectedText : normalText);
+        mCommentSortNewest.setTextColor(topSelected ? normalText : selectedText);
+        mCommentSortTop.setAlpha(topSelected ? 1f : 0.72f);
+        mCommentSortNewest.setAlpha(topSelected ? 0.72f : 1f);
+    }
+
+    private void switchCommentSort(int mode) {
+        if (mode == mCommentSortMode || mCommentsAdapter == null || getContext() == null) {
+            return;
+        }
+        KakashiMotion.hapticTick(mode == CommentSortPolicy.SORT_TOP ? mCommentSortTop : mCommentSortNewest);
+        mCommentSortMode = mode;
+        mCustomNextToken = null;
+        mLoadingMore = false;
+        updateCommentSortChips();
+
+        if (mode == CommentSortPolicy.SORT_TOP) {
+            mCommentsAdapter.setComments(null);
+            if (mCommentsReceiver != null) {
+                showStatus(mCommentsReceiver.getLoadingMessage());
+                mCommentsReceiver.onStart();
+            }
+            return;
+        }
+
+        // SORT_NEWEST: load via our zero-DOM Rust-backed InnerTube loader
+        mCommentsAdapter.setComments(null);
+        mCommentsAdapter.clearBadges();
+        showStatus(getString(R.string.mobile_comments_loading));
+        if (!TextUtils.isEmpty(mNewestSortToken)) {
+            loadCustomCommentsPage(mNewestSortToken, true);
+        } else if (!TextUtils.isEmpty(mCommentsVideoId)) {
+            final String vid = mCommentsVideoId;
+            MobileCommentsLoader.fetchSortTokensAndBadges(vid, (badges, topTok, newestTok) -> {
+                if (!isAdded() || !TextUtils.equals(vid, mCommentsVideoId)
+                        || mCommentSortMode != CommentSortPolicy.SORT_NEWEST) {
+                    return;
+                }
+                mTopSortToken = topTok;
+                mNewestSortToken = newestTok;
+                if (!TextUtils.isEmpty(newestTok)) {
+                    loadCustomCommentsPage(newestTok, true);
+                } else {
+                    showStatus(getString(R.string.mobile_comments_sort_unavailable));
+                }
+            });
+        }
+    }
+
+    private void loadCustomCommentsPage(@NonNull String token, boolean replace) {
+        mLoadingMore = true;
+        final int expectedMode = mCommentSortMode;
+        MobileCommentsLoader.loadByToken(token, mTopSortToken, mNewestSortToken, new MobileCommentsLoader.PageCallback() {
+            @Override
+            public void onLoaded(@NonNull MobileCommentsLoader.LoadedPage page) {
+                if (!isAdded() || mCommentsAdapter == null || mCommentSortMode != expectedMode) {
+                    return;
+                }
+                mLoadingMore = false;
+                mCustomNextToken = page.nextToken;
+                if (replace) {
+                    mCommentsAdapter.setComments(page.items);
+                } else {
+                    mCommentsAdapter.addComments(page.items);
+                }
+                if (!page.badges.isEmpty()) {
+                    mCommentsAdapter.mergeBadges(page.badges);
+                }
+                showStatus(mCommentsAdapter.getItemCount() == 0
+                        ? getString(R.string.mobile_comments_sort_unavailable) : null);
+            }
+
+            @Override
+            public void onError(@NonNull String message) {
+                if (!isAdded() || mCommentSortMode != expectedMode) {
+                    return;
+                }
+                mLoadingMore = false;
+                if (mCommentsAdapter != null && mCommentsAdapter.getItemCount() == 0) {
+                    showStatus(message);
+                }
+            }
+        });
     }
 
     private void setupCommentComposerBar() {
@@ -737,6 +879,9 @@ public class MobileAppDialogFragment extends Fragment implements AppDialogView {
         receiver.setCallback(new CommentsReceiver.Callback() {
             @Override
             public void onCommentGroup(CommentGroup commentGroup) {
+                if (mCommentSortMode != CommentSortPolicy.SORT_TOP) {
+                    return;
+                }
                 mLoadingMore = false;
 
                 if (commentGroup == null || commentGroup.getComments() == null) {
@@ -799,7 +944,23 @@ public class MobileAppDialogFragment extends Fragment implements AppDialogView {
     private final RecyclerView.OnScrollListener mPaginationListener = new RecyclerView.OnScrollListener() {
         @Override
         public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
-            if (dy <= 0 || mCommentsReceiver == null || mLoadingMore
+            if (dy <= 0 || mLoadingMore) {
+                return;
+            }
+            if (mCommentSortMode == CommentSortPolicy.SORT_NEWEST) {
+                if (TextUtils.isEmpty(mCustomNextToken)) {
+                    return;
+                }
+                RecyclerView.LayoutManager lm = rv.getLayoutManager();
+                if (lm instanceof LinearLayoutManager) {
+                    LinearLayoutManager llm = (LinearLayoutManager) lm;
+                    if (llm.findLastVisibleItemPosition() >= llm.getItemCount() - 3) {
+                        loadCustomCommentsPage(mCustomNextToken, false);
+                    }
+                }
+                return;
+            }
+            if (mCommentsReceiver == null
                     || mCurrentGroup == null || mCurrentGroup.getNextCommentsKey() == null) {
                 return;
             }

@@ -231,6 +231,35 @@ public class Playlist {
         return null;
     }
 
+    public int getCurrentIndex() {
+        return mCurrentIndex;
+    }
+
+    /** Reorders a queued item from {@code fromIndex} to {@code toIndex}, preserving current pointer. */
+    public boolean move(int fromIndex, int toIndex) {
+        int size = mPlaylist.size();
+        if (fromIndex < 0 || fromIndex >= size || toIndex < 0 || toIndex >= size || fromIndex == toIndex) {
+            return false;
+        }
+        if (fromIndex < toIndex) {
+            for (int i = fromIndex; i < toIndex; i++) {
+                Collections.swap(mPlaylist, i, i + 1);
+            }
+        } else {
+            for (int i = fromIndex; i > toIndex; i--) {
+                Collections.swap(mPlaylist, i, i - 1);
+            }
+        }
+        if (mCurrentIndex == fromIndex) {
+            mCurrentIndex = toIndex;
+        } else if (fromIndex < mCurrentIndex && toIndex >= mCurrentIndex) {
+            mCurrentIndex--;
+        } else if (fromIndex > mCurrentIndex && toIndex <= mCurrentIndex) {
+            mCurrentIndex++;
+        }
+        return true;
+    }
+
     public List<Video> getAll() {
         return Collections.unmodifiableList(mPlaylist);
     }

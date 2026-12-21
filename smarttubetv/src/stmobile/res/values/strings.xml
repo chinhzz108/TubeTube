@@ -342,4 +342,110 @@
     <string name="mobile_about_benchmark_running">Running Rust vs Java benchmark…</string>
     <string name="mobile_about_benchmark_title">TubeTube Performance Benchmark</string>
 
+    <!-- Live stream Jump-to-Live -->
+    <string name="mobile_live_badge">LIVE</string>
+    <string name="mobile_live_jumped_toast">Jumped to live</string>
+
+    <!-- Share sheet with timestamp checkbox -->
+    <string name="mobile_share_start_at_checkbox">Start at %1$s</string>
+    <string name="mobile_share_copy_link">Copy link</string>
+    <string name="mobile_share_copied">Link copied</string>
+    <string name="mobile_share_more_options">QR &amp; Embed</string>
+    <string name="mobile_share_action">Share</string>
+
+    <!-- Ambient mode -->
+    <string name="mobile_ambient_mode_on">Ambient mode · On</string>
+    <string name="mobile_ambient_mode_off">Ambient mode · Off</string>
+    <string name="mobile_ambient_mode_title">Ambient mode</string>
+
+    <!-- Stable volume & Equalizer -->
+    <string name="mobile_stable_volume_on">Stable volume · On</string>
+    <string name="mobile_stable_volume_off">Stable volume · Off</string>
+    <string name="mobile_equalizer_row">Equalizer · %1$s</string>
+    <string name="mobile_equalizer_title">Audio Equalizer</string>
+    <string name="mobile_equalizer_enable">Enable Equalizer</string>
+    <string name="mobile_equalizer_preset">Preset</string>
+    <string name="mobile_equalizer_reset">Reset flat</string>
+    <string name="mobile_equalizer_unavailable">Play audio first to adjust Equalizer</string>
+
+    <!-- Interactive searchable transcript -->
+    <string name="mobile_transcript_title">Transcript</string>
+    <string name="mobile_transcript_search_hint">Search transcript…</string>
+    <string name="mobile_transcript_loading">Loading transcript…</string>
+    <string name="mobile_transcript_empty">No transcript available for this video</string>
+    <string name="mobile_transcript_no_matches">No matching lines</string>
+    <string name="mobile_transcript_row">Transcript</string>
+
+    <!-- Queue & Playlist management -->
+    <string name="mobile_queue_title">Up Next Queue (%1$d)</string>
+    <string name="mobile_queue_empty">Queue is empty</string>
+    <string name="mobile_queue_save_playlist">Save as playlist</string>
+    <string name="mobile_queue_clear">Clear queue</string>
+    <string name="mobile_queue_drag_hint">Drag to reorder · Swipe to remove</string>
+    <string name="mobile_playlist_manage_title">Manage playlists</string>
+    <string name="mobile_playlist_create">New playlist</string>
+    <string name="mobile_playlist_create_hint">Playlist name</string>
+    <string name="mobile_playlist_rename">Rename playlist</string>
+    <string name="mobile_playlist_delete">Delete playlist</string>
+    <string name="mobile_playlist_delete_confirm">Delete \"%1$s\"?</string>
+    <string name="mobile_playlist_created">Playlist \"%1$s\" created</string>
+    <string name="mobile_playlist_saved_queue">Saved %1$d videos to \"%2$s\"</string>
+    <string name="mobile_playlist_signin_required">Sign in to manage playlists</string>
+    <string name="mobile_playlist_action_failed">Action failed. Try again.</string>
+
+    <!-- Comments sort & badges -->
+    <string name="mobile_comment_sort_top">Top</string>
+    <string name="mobile_comment_sort_newest">Newest</string>
+    <string name="mobile_comment_pinned">Pinned</string>
+    <string name="mobile_comment_hearted">♥ Creator</string>
+
+    <!-- Incognito mode -->
+    <string name="mobile_incognito_title">Incognito mode</string>
+    <string name="mobile_incognito_turn_on">Turn on Incognito</string>
+    <string name="mobile_incognito_turn_off">Turn off Incognito</string>
+    <string name="mobile_incognito_banner">Incognito mode · Watch &amp; search history paused</string>
+
+    <!-- History management -->
+    <string name="mobile_history_search_hint">Search watch history…</string>
+    <string name="mobile_history_pause">Pause history</string>
+    <string name="mobile_history_resume">Resume history</string>
+    <string name="mobile_history_clear_all">Clear all</string>
+    <string name="mobile_history_clear_confirm">Clear your entire watch history?</string>
+    <string name="mobile_history_cleared">Watch history cleared</string>
+    <string name="mobile_history_remove_item">Remove from watch history</string>
+    <string name="mobile_history_removed">Removed from history</string>
+
+    <!-- Inline muted feed preview -->
+    <string name="mobile_inline_preview_title">Inline muted feed preview</string>
+    <string name="mobile_inline_preview_off">Off</string>
+    <string name="mobile_inline_preview_wifi">Wi-Fi only (saves 4G/5G)</string>
+    <string name="mobile_inline_preview_always">Always on</string>
+
+    <!-- Channel Community Posts tab -->
+    <string name="mobile_channel_tab_posts">Posts</string>
+    <string name="mobile_channel_posts_empty">No community posts yet</string>
+    <string name="mobile_channel_poll_votes">%1$s votes</string>
+
+    <!-- Offline batch playlist & audio badge -->
+    <string name="mobile_offline_download_playlist">Download playlist</string>
+    <string name="mobile_offline_playlist_queued">Queued %1$d videos for offline download</string>
+    <string name="mobile_offline_playlist_empty">No downloadable videos found in playlist</string>
+    <string name="mobile_offline_audio_badge">AUDIO</string>
+
+    <!-- Live Chat sending -->
+    <string name="mobile_live_chat_input_hint">Say something…</string>
+    <string name="mobile_live_chat_send">Send chat message</string>
+    <string name="mobile_live_chat_signin_required">Sign in to send live chat messages</string>
+    <string name="mobile_live_chat_send_failed">Couldn\'t send chat message</string>
+    <string name="mobile_queue_row">Up Next Queue</string>
+    <string name="mobile_incognito_enabled_toast">Incognito mode turned on</string>
+    <string name="mobile_incognito_disabled_toast">Incognito mode turned off</string>
+    <string name="mobile_history_paused_toast">Watch history paused</string>
+    <string name="mobile_history_resumed_toast">Watch history resumed</string>
+    <string name="mobile_history_cleared_toast">Watch history cleared</string>
+    <string name="mobile_history_removed_toast">Removed from watch history</string>
+    <string name="mobile_offline_playlist_fetching">Loading playlist videos…</string>
+    <string name="mobile_comments_loading">Loading comments…</string>
+    <string name="mobile_comments_sort_unavailable">Newest comments unavailable for this video</string>
+
 </resources>

@@ -245,9 +245,11 @@ public class MobileOfflineActivity extends AppCompatActivity {
     }
 
     private String statusText(SavedVideo v, long onDisk) {
+        boolean isAudio = v.maxHeight == OfflineSelector.AUDIO_ONLY;
+        String audioPrefix = isAudio ? ("[" + getString(R.string.mobile_offline_audio_badge) + "] ") : "";
         switch (v.state) {
             case SavedVideo.DONE: {
-                StringBuilder sb = new StringBuilder();
+                StringBuilder sb = new StringBuilder(audioPrefix);
                 if (v.qualityLabel != null) sb.append(v.qualityLabel).append(" · ");
                 sb.append(OfflineFormat.bytes(v.totalBytes > 0 ? v.totalBytes : onDisk));
                 String dur = OfflineFormat.duration(v.durationSec);
@@ -255,14 +257,14 @@ public class MobileOfflineActivity extends AppCompatActivity {
                 return sb.toString();
             }
             case SavedVideo.DOWNLOADING:
-                return getString(R.string.mobile_offline_status_saving, OfflineDownloadPlan.percent(onDisk, v.totalBytes),
+                return audioPrefix + getString(R.string.mobile_offline_status_saving, OfflineDownloadPlan.percent(onDisk, v.totalBytes),
                         OfflineFormat.bytes(onDisk), OfflineFormat.bytes(v.totalBytes));
             case SavedVideo.PAUSED:
-                return getString(R.string.mobile_offline_status_paused, OfflineFormat.bytes(onDisk));
+                return audioPrefix + getString(R.string.mobile_offline_status_paused, OfflineFormat.bytes(onDisk));
             case SavedVideo.FAILED:
-                return getString(R.string.mobile_offline_status_failed, v.reason != null ? v.reason : "");
+                return audioPrefix + getString(R.string.mobile_offline_status_failed, v.reason != null ? v.reason : "");
             default:
-                return getString(R.string.mobile_offline_status_waiting);
+                return audioPrefix + getString(R.string.mobile_offline_status_waiting);
         }
     }
 

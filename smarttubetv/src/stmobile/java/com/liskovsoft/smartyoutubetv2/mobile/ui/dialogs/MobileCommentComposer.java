@@ -79,6 +79,23 @@ public final class MobileCommentComposer {
         return YouTubeSignInService.instance().getSelectedAccount();
     }
 
+    /** Returns an OAuth Authorization header for the active YouTubeAccount, refreshing if requested. */
+    @Nullable
+    public static String obtainAuthHeaderForActiveAccount(boolean forceRefresh) {
+        Account account = getCurrentAccount();
+        if (!(account instanceof YouTubeAccount)) {
+            return null;
+        }
+        return obtainAuthHeader((YouTubeAccount) account, forceRefresh);
+    }
+
+    /** Returns the active brand-account X-Goog-Pageid token, or null if using the primary channel. */
+    @Nullable
+    public static String getActivePageId() {
+        Account account = getCurrentAccount();
+        return account instanceof YouTubeAccount ? ((YouTubeAccount) account).getPageIdToken() : null;
+    }
+
     /** Submits a top-level comment (parentCommentId == null) or a reply asynchronously. */
     public static void post(@NonNull String videoId,
                             @Nullable String parentCommentId,

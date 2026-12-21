@@ -23,7 +23,8 @@ public class ChannelTabsPolicyTest {
                         ChannelTabsPolicy.TAB_VIDEOS,
                         ChannelTabsPolicy.TAB_SHORTS,
                         ChannelTabsPolicy.TAB_LIVE,
-                        ChannelTabsPolicy.TAB_PLAYLISTS
+                        ChannelTabsPolicy.TAB_PLAYLISTS,
+                        ChannelTabsPolicy.TAB_POSTS
                 },
                 ChannelTabsPolicy.buildStandardTabOrder(false));
 
@@ -32,7 +33,8 @@ public class ChannelTabsPolicyTest {
                         ChannelTabsPolicy.TAB_HOME,
                         ChannelTabsPolicy.TAB_VIDEOS,
                         ChannelTabsPolicy.TAB_LIVE,
-                        ChannelTabsPolicy.TAB_PLAYLISTS
+                        ChannelTabsPolicy.TAB_PLAYLISTS,
+                        ChannelTabsPolicy.TAB_POSTS
                 },
                 ChannelTabsPolicy.buildStandardTabOrder(true));
 
@@ -102,6 +104,7 @@ public class ChannelTabsPolicyTest {
         assertNotNull(ChannelTabsPolicy.paramsForTab(ChannelTabsPolicy.TAB_SHORTS));
         assertNotNull(ChannelTabsPolicy.paramsForTab(ChannelTabsPolicy.TAB_LIVE));
         assertNotNull(ChannelTabsPolicy.paramsForTab(ChannelTabsPolicy.TAB_PLAYLISTS));
+        assertNotNull(ChannelTabsPolicy.paramsForTab(ChannelTabsPolicy.TAB_POSTS));
     }
 
     @Test

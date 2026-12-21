@@ -35,6 +35,7 @@ public final class WatchProgressPolicy {
     public static final int ENHANCED_HIGH_RAM_STATE_MAX_SIZE = 500;
 
     private static volatile boolean sEnhancedResumeEnabled = false;
+    private static volatile boolean sIncognitoActive = false;
 
     public enum SaveAction {
         /** Do not modify existing saved state (invalid duration, Shorts, or pre-restore race). */
@@ -55,6 +56,15 @@ public final class WatchProgressPolicy {
 
     public static boolean isEnhancedResumeEnabled() {
         return sEnhancedResumeEnabled;
+    }
+
+    /** Phone 1-tap Incognito Mode flag (always false on TV). */
+    public static void setIncognitoActive(boolean active) {
+        sIncognitoActive = active;
+    }
+
+    public static boolean isIncognitoActive() {
+        return sIncognitoActive;
     }
 
     /** Minimum watched threshold before saving an initial resume point for a video of {@code durationMs}. */

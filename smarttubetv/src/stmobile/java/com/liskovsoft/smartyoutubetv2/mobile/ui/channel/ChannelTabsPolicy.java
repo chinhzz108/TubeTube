@@ -15,12 +15,14 @@ public final class ChannelTabsPolicy {
     public static final int TAB_LIVE = 3;
     public static final int TAB_PLAYLISTS = 4;
     public static final int TAB_SEARCH = 5;
+    public static final int TAB_POSTS = 6;
 
     /** Standard YouTube browse params for channel tabs (matching BrowseApiHelper). */
     public static final String PARAMS_VIDEOS = "EgZ2aWRlb3PyBgQKAjoA";
     public static final String PARAMS_SHORTS = "EgZzaG9ydHPyBgUKA5oBAA%3D%3D";
     public static final String PARAMS_LIVE = "EgdzdHJlYW1z8gYECgJ6AA%3D%3D";
     public static final String PARAMS_PLAYLISTS = "EglwbGF5bGlzdHPyBgQKAkIA";
+    public static final String PARAMS_POSTS = "EgVwb3N0c_IGBAoCEgA%3D";
 
     private static final float TOOLBAR_TITLE_FADE_START = 0.45f;
 
@@ -33,9 +35,9 @@ public final class ChannelTabsPolicy {
 
     public static int[] buildStandardTabOrder(boolean hideShorts) {
         if (hideShorts) {
-            return new int[] { TAB_HOME, TAB_VIDEOS, TAB_LIVE, TAB_PLAYLISTS };
+            return new int[] { TAB_HOME, TAB_VIDEOS, TAB_LIVE, TAB_PLAYLISTS, TAB_POSTS };
         }
-        return new int[] { TAB_HOME, TAB_VIDEOS, TAB_SHORTS, TAB_LIVE, TAB_PLAYLISTS };
+        return new int[] { TAB_HOME, TAB_VIDEOS, TAB_SHORTS, TAB_LIVE, TAB_PLAYLISTS, TAB_POSTS };
     }
 
     @Nullable
@@ -49,6 +51,8 @@ public final class ChannelTabsPolicy {
                 return PARAMS_LIVE;
             case TAB_PLAYLISTS:
                 return PARAMS_PLAYLISTS;
+            case TAB_POSTS:
+                return PARAMS_POSTS;
             default:
                 return null;
         }

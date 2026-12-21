@@ -11,6 +11,8 @@
 //! 7. Native offline library scanner (`scan_offline_library`) & atomic `meta.json` writer.
 //! 8. Compact YouTube InnerTube Protobuf + Base64 token encoder & tactile rubber-band physics.
 
+pub mod ambient;
+pub mod community_json;
 pub mod github_json;
 pub mod json_scan;
 pub mod notif_store;
@@ -19,6 +21,7 @@ pub mod offline_store;
 pub mod player_json;
 pub mod settings_index;
 pub mod stream_cache;
+pub mod transcript;
 
 use std::panic;
 
@@ -26,7 +29,7 @@ use jni::objects::{JBooleanArray, JByteArray, JClass, JIntArray, JLongArray, JOb
 use jni::sys::{jboolean, jbyteArray, jfloat, jint, jintArray, jlong, jlongArray, jstring};
 use jni::JNIEnv;
 
-pub const CORE_VERSION: &str = "tubetube-rust-0.7.0";
+pub const CORE_VERSION: &str = "tubetube-rust-0.8.0";
 
 // Rich-link entity types shared with TubeTubeRustBridge.java
 pub const LINK_TYPE_URL: i32 = 1;
@@ -2922,6 +2925,191 @@ pub extern "system" fn Java_com_liskovsoft_smartyoutubetv2_mobile_nativecore_Tub
         to_jlong_array(&mut env, &ranges)
     }));
     res.unwrap_or(std::ptr::null_mut())
+}
+
+// ============================================================================
+// v0.8.0 JNI Exports: Transcript Parser, Folded Search, Ambient Color,
+// Comments Sort/Page + Community Posts Zero-DOM JSON
+// ============================================================================
+
+#[no_mangle]
+pub extern "system" fn Java_com_liskovsoft_smartyoutubetv2_mobile_nativecore_TubeTubeRustBridge_nativeParseTranscriptFlat(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw_bytes: JByteArray,
+) -> jbyteArray {
+    if raw_bytes.is_null() {
+        return std::ptr::null_mut();
+    }
+    panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        let bytes = match env.convert_byte_array(&raw_bytes) {
+            Ok(v) => v,
+            Err(_) => {
+                clear_pending_exception(&mut env);
+                return std::ptr::null_mut();
+            }
+        };
+        let flat = transcript::parse_transcript_flat(&bytes);
+        match env.byte_array_from_slice(&flat) {
+            Ok(arr) => arr.into_raw(),
+            Err(_) => {
+                clear_pending_exception(&mut env);
+                std::ptr::null_mut()
+            }
+        }
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_liskovsoft_smartyoutubetv2_mobile_nativecore_TubeTubeRustBridge_nativeFilterFoldedIndices(
+    mut env: JNIEnv,
+    _class: JClass,
+    packed_texts: JByteArray,
+    query: JString,
+) -> jintArray {
+    if packed_texts.is_null() {
+        return std::ptr::null_mut();
+    }
+    panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        let bytes = match env.convert_byte_array(&packed_texts) {
+            Ok(v) => v,
+            Err(_) => {
+                clear_pending_exception(&mut env);
+                return std::ptr::null_mut();
+            }
+        };
+        let q: String = if query.is_null() {
+            String::new()
+        } else {
+            match env.get_string(&query) {
+                Ok(v) => v.into(),
+                Err(_) => {
+                    clear_pending_exception(&mut env);
+                    return std::ptr::null_mut();
+                }
+            }
+        };
+        match transcript::filter_folded_indices(&bytes, &q) {
+            Some(indices) => to_jint_array(&mut env, &indices),
+            None => std::ptr::null_mut(),
+        }
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_liskovsoft_smartyoutubetv2_mobile_nativecore_TubeTubeRustBridge_nativeExtractAmbientColor(
+    mut env: JNIEnv,
+    _class: JClass,
+    pixels: JIntArray,
+) -> jint {
+    if pixels.is_null() {
+        return ambient::DEFAULT_FALLBACK_COLOR;
+    }
+    panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        let len = match env.get_array_length(&pixels) {
+            Ok(n) if n > 0 => (n as usize).min(4096),
+            _ => {
+                clear_pending_exception(&mut env);
+                return ambient::DEFAULT_FALLBACK_COLOR;
+            }
+        };
+        let mut buf = vec![0i32; len];
+        if env.get_int_array_region(&pixels, 0, &mut buf).is_err() {
+            clear_pending_exception(&mut env);
+            return ambient::DEFAULT_FALLBACK_COLOR;
+        }
+        ambient::extract_ambient_color(&buf)
+    }))
+    .unwrap_or(ambient::DEFAULT_FALLBACK_COLOR)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_liskovsoft_smartyoutubetv2_mobile_nativecore_TubeTubeRustBridge_nativeExtractCommentSortTokens(
+    mut env: JNIEnv,
+    _class: JClass,
+    utf8_json: JByteArray,
+) -> jbyteArray {
+    if utf8_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        let bytes = match env.convert_byte_array(&utf8_json) {
+            Ok(v) => v,
+            Err(_) => {
+                clear_pending_exception(&mut env);
+                return std::ptr::null_mut();
+            }
+        };
+        let flat = community_json::extract_comment_sort_tokens_flat(&bytes);
+        match env.byte_array_from_slice(&flat) {
+            Ok(arr) => arr.into_raw(),
+            Err(_) => {
+                clear_pending_exception(&mut env);
+                std::ptr::null_mut()
+            }
+        }
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_liskovsoft_smartyoutubetv2_mobile_nativecore_TubeTubeRustBridge_nativeParseCommentsPageJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    utf8_json: JByteArray,
+) -> jbyteArray {
+    if utf8_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        let bytes = match env.convert_byte_array(&utf8_json) {
+            Ok(v) => v,
+            Err(_) => {
+                clear_pending_exception(&mut env);
+                return std::ptr::null_mut();
+            }
+        };
+        let flat = community_json::parse_comments_page_flat(&bytes);
+        match env.byte_array_from_slice(&flat) {
+            Ok(arr) => arr.into_raw(),
+            Err(_) => {
+                clear_pending_exception(&mut env);
+                std::ptr::null_mut()
+            }
+        }
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_liskovsoft_smartyoutubetv2_mobile_nativecore_TubeTubeRustBridge_nativeParseCommunityPostsJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    utf8_json: JByteArray,
+) -> jbyteArray {
+    if utf8_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        let bytes = match env.convert_byte_array(&utf8_json) {
+            Ok(v) => v,
+            Err(_) => {
+                clear_pending_exception(&mut env);
+                return std::ptr::null_mut();
+            }
+        };
+        let flat = community_json::parse_community_posts_flat(&bytes);
+        match env.byte_array_from_slice(&flat) {
+            Ok(arr) => arr.into_raw(),
+            Err(_) => {
+                clear_pending_exception(&mut env);
+                std::ptr::null_mut()
+            }
+        }
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 fn clear_pending_exception(env: &mut JNIEnv) {

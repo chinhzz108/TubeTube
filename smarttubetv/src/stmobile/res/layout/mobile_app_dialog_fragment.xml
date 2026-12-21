@@ -64,6 +64,47 @@
                 android:textSize="18sp" />
         </LinearLayout>
 
+        <!-- Top / Newest comment sort chip strip (shown only in Comments view) -->
+        <LinearLayout
+            android:id="@+id/comment_sort_bar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="8dp"
+            android:background="@color/mobile_primary"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/comment_sort_top"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:gravity="center"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:background="@drawable/bg_kakashi_nav_pill"
+                android:text="@string/mobile_comment_sort_top"
+                android:textColor="@color/brand_accent"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/comment_sort_newest"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginStart="8dp"
+                android:gravity="center"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:background="@drawable/bg_mobile_panel_pill"
+                android:text="@string/mobile_comment_sort_newest"
+                android:textColor="@color/mobile_text_secondary"
+                android:textSize="13sp" />
+        </LinearLayout>
+
         <FrameLayout
             android:id="@+id/options_container"
             android:layout_width="match_parent"

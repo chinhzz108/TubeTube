@@ -10,6 +10,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.Playlist;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.BasePlayerController;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.manager.PlayerUI;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.LiveEdgePolicy;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoStateService.State;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.WatchProgressPolicy;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
@@ -665,6 +666,9 @@ public class VideoStateController extends BasePlayerController {
     //}
 
     private void savePosition(long explicitPositionMs) {
+        if (WatchProgressPolicy.isIncognitoActive()) {
+            return;
+        }
         Video video = getVideo();
 
         if (video == null || getPlayer() == null || !getPlayer().containsMedia()) {
@@ -824,7 +828,8 @@ public class VideoStateController extends BasePlayerController {
     private void updateHistory() {
         Video video = getVideo();
 
-        if (video == null || mIncognito || getPlayer() == null || !getPlayer().containsMedia()
+        if (video == null || mIncognito || WatchProgressPolicy.isIncognitoActive()
+                || getPlayer() == null || !getPlayer().containsMedia()
                 || (video.isRemote && getRemoteControlData().isRemoteHistoryDisabled())
                 || getGeneralData().getHistoryState() == GeneralData.HISTORY_DISABLED) {
             return;
@@ -1013,10 +1018,16 @@ public class VideoStateController extends BasePlayerController {
     }
 
     private long getLiveThresholdMs() {
+        if (WatchProgressPolicy.isEnhancedResumeEnabled()) {
+            return LiveEdgePolicy.AT_LIVE_EDGE_THRESHOLD_MS;
+        }
         return getLiveBufferMs() + 5_000;
     }
 
     private long getLiveBufferMs() {
+        if (WatchProgressPolicy.isEnhancedResumeEnabled()) {
+            return LiveEdgePolicy.LOW_LATENCY_LIVE_OFFSET_MS;
+        }
         return getPlayerTweaksData().isBufferOnStreamsDisabled() ? SHORT_LIVE_BUFFER_MS : LIVE_BUFFER_MS;
     }
 

@@ -1,8 +1,10 @@
 package com.liskovsoft.smartyoutubetv2.mobile.ui.playback;
 
 import android.app.Activity;
+import android.content.Context;
 import android.graphics.Typeface;
 import android.os.SystemClock;
+import android.text.TextUtils;
 import android.util.Log;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -10,14 +12,23 @@ import android.text.style.StyleSpan;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.ImageView;
+import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import com.bumptech.glide.Glide;
 import com.liskovsoft.mediaserviceinterfaces.data.ChatItem;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.ChatReceiver;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.SignInPresenter;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiMotion;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs.MobileCommentComposer;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 
 /**
@@ -43,6 +54,8 @@ final class MobileLiveChat {
     private final ChatList mOverlay = new ChatList();
 
     private ChatReceiver mReceiver;
+    private String mVideoId;
+    private boolean mSending;
     private boolean mSuspended;
     private boolean mBound;
     private boolean mPortraitPanel;
@@ -58,10 +71,15 @@ final class MobileLiveChat {
         if (portrait == null || overlay == null) {
             return;
         }
-        mPortrait.attach(portrait);
-        mOverlay.attach(overlay);
+        mPortrait.attach(portrait, true);
+        mOverlay.attach(overlay, false);
         mBound = true;
         applyVisibility();
+    }
+
+    /** Associates the active livestream videoId for sending chat messages. */
+    void setVideoId(String videoId) {
+        mVideoId = videoId;
     }
 
     /** Whether a chat session is currently attached. */
@@ -195,14 +213,37 @@ final class MobileLiveChat {
         RecyclerView list;
         TextView empty;
         TextView jump;
+        View composer;
+        EditText input;
+        ImageButton sendBtn;
+        ProgressBar sendingProgress;
         LinearLayoutManager layoutManager;
         boolean dragging;
 
-        void attach(View container) {
+        void attach(View container, boolean enableComposer) {
             root = container;
             list = container.findViewById(R.id.live_chat_list);
             empty = container.findViewById(R.id.live_chat_empty);
             jump = container.findViewById(R.id.live_chat_jump);
+            composer = container.findViewById(R.id.live_chat_composer);
+            input = container.findViewById(R.id.live_chat_input);
+            sendBtn = container.findViewById(R.id.live_chat_send);
+            sendingProgress = container.findViewById(R.id.live_chat_sending_progress);
+            if (composer != null) {
+                composer.setVisibility(enableComposer ? View.VISIBLE : View.GONE);
+            }
+            if (enableComposer && sendBtn != null) {
+                sendBtn.setOnClickListener(v -> submitLiveChatMessage(this));
+            }
+            if (enableComposer && input != null) {
+                input.setOnEditorActionListener((v, actionId, event) -> {
+                    if (actionId == EditorInfo.IME_ACTION_SEND) {
+                        submitLiveChatMessage(this);
+                        return true;
+                    }
+                    return false;
+                });
+            }
             layoutManager = new LinearLayoutManager(container.getContext());
             list.setLayoutManager(layoutManager);
             list.setItemAnimator(null);
@@ -258,6 +299,10 @@ final class MobileLiveChat {
             list = null;
             empty = null;
             jump = null;
+            composer = null;
+            input = null;
+            sendBtn = null;
+            sendingProgress = null;
             layoutManager = null;
         }
 
@@ -300,6 +345,65 @@ final class MobileLiveChat {
                 list.scrollToPosition(count - 1);
             }
         }
+    }
+
+    private void submitLiveChatMessage(ChatList chatList) {
+        if (mSending || chatList.input == null || chatList.root == null) {
+            return;
+        }
+        Context ctx = chatList.root.getContext();
+        if (!MobileCommentComposer.isSignedIn()) {
+            Toast.makeText(ctx, R.string.mobile_live_chat_signin_required, Toast.LENGTH_SHORT).show();
+            SignInPresenter.instance(ctx).start();
+            return;
+        }
+        String text = chatList.input.getText() != null ? chatList.input.getText().toString().trim() : "";
+        if (TextUtils.isEmpty(text) || TextUtils.isEmpty(mVideoId)) {
+            return;
+        }
+        mSending = true;
+        if (chatList.sendBtn != null) chatList.sendBtn.setVisibility(View.INVISIBLE);
+        if (chatList.sendingProgress != null) chatList.sendingProgress.setVisibility(View.VISIBLE);
+        chatList.input.setEnabled(false);
+        KakashiMotion.hapticTick(chatList.sendBtn);
+
+        MobileLiveChatSender.send(mVideoId, text, new MobileLiveChatSender.Callback() {
+            @Override
+            public void onSent(@NonNull LiveChatMessage optimistic) {
+                mSending = false;
+                if (chatList.sendBtn != null) chatList.sendBtn.setVisibility(View.VISIBLE);
+                if (chatList.sendingProgress != null) chatList.sendingProgress.setVisibility(View.GONE);
+                if (chatList.input != null) {
+                    chatList.input.setEnabled(true);
+                    chatList.input.setText("");
+                    InputMethodManager imm = (InputMethodManager) ctx.getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.hideSoftInputFromWindow(chatList.input.getWindowToken(), 0);
+                    }
+                }
+                int dropped = mBuffer.add(optimistic);
+                if (dropped != LiveChatBuffer.IGNORED) {
+                    if (dropped > 0) mAdapter.notifyItemRemoved(0);
+                    mAdapter.notifyItemInserted(mBuffer.size() - 1);
+                    mPortrait.policy.onJumpToLatest();
+                    mPortrait.scrollToEnd();
+                    mOverlay.onAdded();
+                    refresh();
+                }
+            }
+
+            @Override
+            public void onError(@NonNull String message, boolean needSignIn) {
+                mSending = false;
+                if (chatList.sendBtn != null) chatList.sendBtn.setVisibility(View.VISIBLE);
+                if (chatList.sendingProgress != null) chatList.sendingProgress.setVisibility(View.GONE);
+                if (chatList.input != null) chatList.input.setEnabled(true);
+                Toast.makeText(ctx, message, Toast.LENGTH_SHORT).show();
+                if (needSignIn) {
+                    SignInPresenter.instance(ctx).start();
+                }
+            }
+        });
     }
 
     private final class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {

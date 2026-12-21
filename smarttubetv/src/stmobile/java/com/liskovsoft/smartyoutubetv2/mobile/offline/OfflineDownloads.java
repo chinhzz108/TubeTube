@@ -12,9 +12,14 @@ import androidx.work.NetworkType;
 import androidx.work.OneTimeWorkRequest;
 import androidx.work.WorkManager;
 
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /** Entry points: start / pause / resume / cancel a save, and the "Save offline" user action. */
@@ -180,5 +185,121 @@ public final class OfflineDownloads {
         enqueue(context, videoId);
         Toast.makeText(context, OfflinePrefs.isWifiOnly(context)
                 ? R.string.mobile_offline_started_wifi : R.string.mobile_offline_started, Toast.LENGTH_LONG).show();
+    }
+
+    /**
+     * Batch-downloads every eligible non-live video in a playlist using a single quality picker
+     * (1080p / 720p / 480p / 360p / Audio only). Skips already-completed and duplicate entries.
+     */
+    public static void savePlaylistWithNotice(final Activity activity,
+                                              final List<Video> videos,
+                                              final String playlistTitle) {
+        if (activity == null || !OfflineSupport.isSupported() || videos == null || videos.isEmpty()) {
+            if (activity != null) {
+                Toast.makeText(activity, R.string.mobile_offline_playlist_empty, Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        final List<Video> eligible = new ArrayList<>();
+        final Set<String> seen = new HashSet<>();
+        OfflineStore store = OfflinePrefs.store(activity);
+        for (Video v : videos) {
+            if (v == null || v.isLive || !OfflineStore.isValidVideoId(v.videoId)) {
+                continue;
+            }
+            if (!seen.add(v.videoId)) {
+                continue;
+            }
+            SavedVideo existing = store.get(v.videoId);
+            if (existing != null && existing.isDone()) {
+                continue;
+            }
+            eligible.add(v);
+        }
+        if (eligible.isEmpty()) {
+            Toast.makeText(activity, R.string.mobile_offline_playlist_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        Runnable showPicker = () -> {
+            CharSequence[] labels = new CharSequence[QUALITIES.length];
+            int checked = 1;
+            for (int i = 0; i < QUALITIES.length; i++) {
+                labels[i] = QUALITIES[i] == OfflineSelector.AUDIO_ONLY
+                        ? activity.getString(R.string.mobile_offline_audio_only) : QUALITIES[i] + "p";
+                if (QUALITIES[i] == OfflinePrefs.quality(activity)) checked = i;
+            }
+            String title = playlistTitle != null && !playlistTitle.isEmpty()
+                    ? activity.getString(R.string.mobile_offline_download_playlist) + " (" + eligible.size() + ")"
+                    : activity.getString(R.string.mobile_offline_quality_title);
+            OfflineDialogs.builder(activity)
+                    .setTitle(title)
+                    .setSingleChoiceItems(labels, checked, (d, which) -> {
+                        d.dismiss();
+                        int maxHeight = QUALITIES[which];
+                        OfflinePrefs.setQuality(activity, maxHeight);
+                        int queued = 0;
+                        for (Video v : eligible) {
+                            if (startSilent(activity, v.videoId, v.title, v.author, maxHeight)) {
+                                queued++;
+                            }
+                        }
+                        if (queued > 0) {
+                            Toast.makeText(activity,
+                                    activity.getString(R.string.mobile_offline_playlist_queued, queued),
+                                    Toast.LENGTH_LONG).show();
+                        } else {
+                            Toast.makeText(activity, R.string.mobile_offline_playlist_empty, Toast.LENGTH_SHORT).show();
+                        }
+                    })
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show();
+        };
+
+        if (!OfflinePrefs.isNoticeShown(activity)) {
+            OfflineDialogs.builder(activity)
+                    .setTitle(R.string.mobile_offline_notice_title)
+                    .setMessage(R.string.mobile_offline_notice_message)
+                    .setPositiveButton(R.string.mobile_offline_notice_save, (d, w) -> {
+                        OfflinePrefs.setNoticeShown(activity);
+                        showPicker.run();
+                    })
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show();
+        } else {
+            showPicker.run();
+        }
+    }
+
+    private static boolean startSilent(Context context, String videoId, String title, String author, int maxHeight) {
+        OfflineStore store = OfflinePrefs.store(context);
+        SavedVideo existing = store.get(videoId);
+        if (existing != null && existing.isDone()) {
+            return false;
+        }
+        long prevCreatedAt = existing != null ? existing.createdAt : 0L;
+        if (existing != null && existing.maxHeight != maxHeight) {
+            delete(context, videoId);
+            existing = null;
+        }
+        OfflineDownloadWorker.invalidateActiveWorker(videoId);
+        SavedVideo v = existing != null ? existing : new SavedVideo();
+        v.maxHeight = maxHeight;
+        v.videoId = videoId;
+        if (title != null) v.title = title;
+        if (author != null) v.author = author;
+        if (v.createdAt == 0) {
+            v.createdAt = Math.max(System.currentTimeMillis(), prevCreatedAt + 1L);
+        }
+        v.state = SavedVideo.QUEUED;
+        v.reason = null;
+        try {
+            store.put(v);
+        } catch (IOException e) {
+            return false;
+        }
+        WorkManager.getInstance(context.getApplicationContext()).cancelUniqueWork(workName(videoId));
+        enqueue(context, videoId);
+        return true;
     }
 }

@@ -44,6 +44,7 @@ public class ChannelTabsAdapter extends RecyclerView.Adapter<ChannelTabsAdapter.
 
     private static final int VIEW_TYPE_SHELVES = 0;
     private static final int VIEW_TYPE_GRID = 1;
+    private static final int VIEW_TYPE_POSTS = 2;
     private static final long STABLE_ID_SEARCH = 100L;
     private static final long STABLE_ID_FALLBACK_BASE = 1000L;
     private static final Object PAYLOAD_STATE = new Object();
@@ -71,6 +72,8 @@ public class ChannelTabsAdapter extends RecyclerView.Adapter<ChannelTabsAdapter.
         @Nullable
         final ShelfAdapter shelfAdapter;
         @Nullable
+        final ChannelPostsAdapter postsAdapter;
+        @Nullable
         VideoGroup group;
         boolean loading;
         boolean emptyConfirmed;
@@ -78,16 +81,22 @@ public class ChannelTabsAdapter extends RecyclerView.Adapter<ChannelTabsAdapter.
 
         TabPage(long stableId, int tabType, String title,
                 @Nullable VideoCardAdapter gridAdapter,
-                @Nullable ShelfAdapter shelfAdapter) {
+                @Nullable ShelfAdapter shelfAdapter,
+                @Nullable ChannelPostsAdapter postsAdapter) {
             this.stableId = stableId;
             this.tabType = tabType;
             this.title = title != null ? title : "";
             this.gridAdapter = gridAdapter;
             this.shelfAdapter = shelfAdapter;
+            this.postsAdapter = postsAdapter;
         }
 
         boolean isShelves() {
             return shelfAdapter != null;
+        }
+
+        boolean isPosts() {
+            return postsAdapter != null;
         }
 
         boolean isShortsTab() {
@@ -98,6 +107,9 @@ public class ChannelTabsAdapter extends RecyclerView.Adapter<ChannelTabsAdapter.
         int itemCount() {
             if (shelfAdapter != null) {
                 return shelfAdapter.getItemCount();
+            }
+            if (postsAdapter != null) {
+                return postsAdapter.getItemCount();
             }
             return gridAdapter != null ? gridAdapter.getItemCount() : 0;
         }
@@ -123,34 +135,48 @@ public class ChannelTabsAdapter extends RecyclerView.Adapter<ChannelTabsAdapter.
         setHasStableIds(true);
     }
 
-    /** Populates the canonical YouTube channel tabs (Home / Videos / [Shorts] / Live / Playlists). */
+    /** Populates the canonical YouTube channel tabs (Home / Videos / [Shorts] / Live / Playlists / Posts). */
     public void initStandardTabs(String homeTitle, String videosTitle, String shortsTitle,
-                                 String liveTitle, String playlistsTitle) {
+                                 String liveTitle, String playlistsTitle, String postsTitle) {
         mPages.clear();
         mHomeShelfIds.clear();
         int[] order = ChannelTabsPolicy.buildStandardTabOrder(mHideShorts);
         for (int tabType : order) {
             String title = titleForStandardTab(tabType, homeTitle, videosTitle, shortsTitle,
-                    liveTitle, playlistsTitle);
+                    liveTitle, playlistsTitle, postsTitle);
             if (tabType == ChannelTabsPolicy.TAB_HOME) {
                 ShelfAdapter.OnShelfScrollEnd shelfEnd = mScrollEnd != null
                         ? mScrollEnd::onTabScrollEnd
                         : null;
                 ShelfAdapter shelfAdapter = new ShelfAdapter(
                         mShelfCardWidthPx, mClick, mLongClick, shelfEnd, mHideShorts);
-                mPages.add(new TabPage(tabType, tabType, title, null, shelfAdapter));
+                mPages.add(new TabPage(tabType, tabType, title, null, shelfAdapter, null));
+            } else if (tabType == ChannelTabsPolicy.TAB_POSTS) {
+                mPages.add(new TabPage(tabType, tabType, title, null, null, new ChannelPostsAdapter()));
             } else {
                 boolean isShorts = tabType == ChannelTabsPolicy.TAB_SHORTS;
                 VideoCardAdapter adapter = createGridAdapter(isShorts);
-                mPages.add(new TabPage(tabType, tabType, title, adapter, null));
+                mPages.add(new TabPage(tabType, tabType, title, adapter, null, null));
             }
         }
         notifyDataSetChanged();
     }
 
+    /** Populates Community Posts for the Posts tab. */
+    public void setCommunityPosts(List<ChannelCommunityParser.CommunityPost> posts, boolean append) {
+        int idx = indexOfTabType(ChannelTabsPolicy.TAB_POSTS);
+        if (idx < 0) return;
+        TabPage page = mPages.get(idx);
+        if (page.postsAdapter == null) return;
+        page.postsAdapter.setPosts(posts, append);
+        page.loading = false;
+        page.emptyConfirmed = page.itemCount() == 0;
+        notifyItemChanged(idx, PAYLOAD_STATE);
+    }
+
     private static String titleForStandardTab(int tabType, String homeTitle, String videosTitle,
                                               String shortsTitle, String liveTitle,
-                                              String playlistsTitle) {
+                                              String playlistsTitle, String postsTitle) {
         switch (tabType) {
             case ChannelTabsPolicy.TAB_HOME:
                 return homeTitle;
@@ -162,6 +188,8 @@ public class ChannelTabsAdapter extends RecyclerView.Adapter<ChannelTabsAdapter.
                 return liveTitle;
             case ChannelTabsPolicy.TAB_PLAYLISTS:
                 return playlistsTitle;
+            case ChannelTabsPolicy.TAB_POSTS:
+                return postsTitle;
             default:
                 return "";
         }
@@ -337,7 +365,7 @@ public class ChannelTabsAdapter extends RecyclerView.Adapter<ChannelTabsAdapter.
         boolean isShorts = group.isShorts();
         VideoCardAdapter adapter = createGridAdapter(isShorts);
         int tabType = isShorts ? ChannelTabsPolicy.TAB_SHORTS : ChannelTabsPolicy.TAB_VIDEOS;
-        TabPage page = new TabPage(mNextFallbackId++, tabType, group.getTitle(), adapter, null);
+        TabPage page = new TabPage(mNextFallbackId++, tabType, group.getTitle(), adapter, null, null);
         replacePageVideos(page, group);
         mPages.add(page);
         notifyItemInserted(mPages.size() - 1);
@@ -359,7 +387,7 @@ public class ChannelTabsAdapter extends RecyclerView.Adapter<ChannelTabsAdapter.
             return existing;
         }
         VideoCardAdapter adapter = createGridAdapter(group.isShorts());
-        TabPage page = new TabPage(STABLE_ID_SEARCH, ChannelTabsPolicy.TAB_SEARCH, title, adapter, null);
+        TabPage page = new TabPage(STABLE_ID_SEARCH, ChannelTabsPolicy.TAB_SEARCH, title, adapter, null, null);
         replacePageVideos(page, group);
         page.emptyConfirmed = page.itemCount() == 0;
         mPages.add(0, page);
@@ -524,7 +552,10 @@ public class ChannelTabsAdapter extends RecyclerView.Adapter<ChannelTabsAdapter.
 
     @Override
     public int getItemViewType(int position) {
-        return mPages.get(position).isShelves() ? VIEW_TYPE_SHELVES : VIEW_TYPE_GRID;
+        TabPage page = mPages.get(position);
+        if (page.isShelves()) return VIEW_TYPE_SHELVES;
+        if (page.isPosts()) return VIEW_TYPE_POSTS;
+        return VIEW_TYPE_GRID;
     }
 
     @NonNull
@@ -533,7 +564,7 @@ public class ChannelTabsAdapter extends RecyclerView.Adapter<ChannelTabsAdapter.
         View view = LayoutInflater.from(parent.getContext())
                 .inflate(R.layout.mobile_channel_tab_page, parent, false);
         ViewHolder holder = new ViewHolder(view, viewType);
-        if (viewType == VIEW_TYPE_SHELVES) {
+        if (viewType == VIEW_TYPE_SHELVES || viewType == VIEW_TYPE_POSTS) {
             holder.grid.setLayoutManager(new LinearLayoutManager(parent.getContext(), RecyclerView.VERTICAL, false));
         } else {
             holder.grid.setLayoutManager(new GridLayoutManager(parent.getContext(), mSpan));
@@ -573,6 +604,10 @@ public class ChannelTabsAdapter extends RecyclerView.Adapter<ChannelTabsAdapter.
         if (holder.viewType == VIEW_TYPE_SHELVES) {
             if (holder.grid.getAdapter() != page.shelfAdapter) {
                 holder.grid.setAdapter(page.shelfAdapter);
+            }
+        } else if (holder.viewType == VIEW_TYPE_POSTS) {
+            if (holder.grid.getAdapter() != page.postsAdapter) {
+                holder.grid.setAdapter(page.postsAdapter);
             }
         } else {
             ((GridLayoutManager) holder.grid.getLayoutManager())

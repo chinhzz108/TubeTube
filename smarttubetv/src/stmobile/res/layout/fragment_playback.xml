@@ -185,8 +185,19 @@
             so swiping UP to browse recommended videos smoothly scrolls Title, Description, Channel,
             Action pills, and Comments completely off-screen under the pinned 16:9 video (YouTube UX).
         -->
-        <LinearLayout
+        <FrameLayout
             android:id="@+id/mobile_video_header_block"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+        <!-- Ambient Mode soft color glow behind the portrait metadata header -->
+        <View
+            android:id="@+id/mobile_ambient_glow"
+            android:layout_width="match_parent"
+            android:layout_height="220dp"
+            android:visibility="gone" />
+
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical">
@@ -510,6 +521,19 @@
                     android:text="@string/mobile_player_queue"
                     android:textColor="@android:color/white"
                     android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/mobile_video_transcript_btn"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/bg_mobile_panel_pill"
+                    android:gravity="center"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:text="@string/mobile_transcript_title"
+                    android:textColor="@android:color/white"
+                    android:textSize="14sp" />
             </LinearLayout>
         </HorizontalScrollView>
 
@@ -551,8 +575,9 @@
             android:layout_height="1dp"
             android:background="#FF222D3B" />
         </LinearLayout>
+        </FrameLayout>
 
-        <!-- Read-only live chat (live streams only; shown/hidden by MobileLiveChat). -->
+        <!-- Live chat (live streams only; shown/hidden by MobileLiveChat). -->
         <include
             android:id="@+id/mobile_live_chat_portrait"
             layout="@layout/mobile_live_chat_view"

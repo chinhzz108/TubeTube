@@ -52,6 +52,8 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
     /** Playlist card: stacked-thumbnail look plus a video-count badge. */
     public static final int STYLE_PLAYLIST = 2;
 
+    private static final Object PAYLOAD_PREVIEW = new Object();
+
     private int mCardWidth;
     private final OnVideoAction mClick;
     private final OnVideoAction mLongClick;
@@ -59,7 +61,9 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
     private final Set<ChannelAvatarLoader.Callback> mActiveCallbacks = new HashSet<>();
     private boolean mAdaptiveStyles;
     private boolean mVerticalShorts;
+    private int mActivePreviewPos = -1;
     private RequestOptions mThumbOptsVideo;
+    private RequestOptions mPreviewOptsVideo;
     private RequestOptions mThumbOptsShort;
     private RequestOptions mThumbOptsPlaylist;
     private RequestOptions mAvatarOpts;
@@ -98,10 +102,47 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
         if (mCardWidth != cardWidth) {
             mCardWidth = cardWidth;
             mThumbOptsVideo = null;
+            mPreviewOptsVideo = null;
             mThumbOptsShort = null;
             mThumbOptsPlaylist = null;
             notifyDataSetChanged();
         }
+    }
+
+    /** Activates an inline muted animated preview on {@code position} (no text/avatar rebind). */
+    public void setActivePreviewPosition(int position) {
+        int next = (position >= 0 && position < mVideos.size()) ? position : -1;
+        if (next == mActivePreviewPos) {
+            return;
+        }
+        int prev = mActivePreviewPos;
+        mActivePreviewPos = next;
+        if (prev >= 0 && prev < mVideos.size()) {
+            notifyItemChanged(prev, PAYLOAD_PREVIEW);
+        }
+        if (next >= 0 && next < mVideos.size()) {
+            notifyItemChanged(next, PAYLOAD_PREVIEW);
+        }
+    }
+
+    /** Stops any currently playing inline muted preview cleanly. */
+    public void clearActivePreview() {
+        setActivePreviewPosition(-1);
+    }
+
+    @Nullable
+    public Video getVideoAt(int position) {
+        return position >= 0 && position < mVideos.size() ? mVideos.get(position) : null;
+    }
+
+    private RequestOptions previewOptionsVideo() {
+        if (mPreviewOptsVideo == null) {
+            int thumbH = thumbHeight(STYLE_VIDEO, mCardWidth);
+            mPreviewOptsVideo = new RequestOptions()
+                    .diskCacheStrategy(DiskCacheStrategy.DATA)
+                    .override(Math.max(1, mCardWidth), Math.max(1, thumbH));
+        }
+        return mPreviewOptsVideo;
     }
 
     private RequestOptions thumbOptionsFor(int style) {
@@ -175,6 +216,7 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
     }
 
     public void setVideos(List<Video> videos) {
+        mActivePreviewPos = -1;
         mVideos.clear();
         if (videos != null) {
             mVideos.addAll(videos);
@@ -438,6 +480,39 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
     }
 
     @Override
+    public void onBindViewHolder(@NonNull ViewHolder holder, int position, @NonNull List<Object> payloads) {
+        if (payloads.contains(PAYLOAD_PREVIEW) && position >= 0 && position < mVideos.size()) {
+            bindThumbnail(holder, mVideos.get(position), position);
+            return;
+        }
+        super.onBindViewHolder(holder, position, payloads);
+    }
+
+    private void bindThumbnail(@NonNull ViewHolder holder, @NonNull Video video, int position) {
+        Context thumbCtx = holder.itemView.getContext();
+        if (!isContextAlive(thumbCtx)) {
+            return;
+        }
+        boolean usePreview = position == mActivePreviewPos
+                && holder.style == STYLE_VIDEO
+                && video.previewUrl != null && !video.previewUrl.isEmpty();
+        if (usePreview) {
+            Glide.with(thumbCtx)
+                    .load(video.previewUrl)
+                    .thumbnail(Glide.with(thumbCtx)
+                            .load(video.getCardImageUrl())
+                            .apply(thumbOptionsFor(holder.style)))
+                    .apply(previewOptionsVideo())
+                    .into(holder.thumb);
+        } else {
+            Glide.with(thumbCtx)
+                    .load(video.getCardImageUrl())
+                    .apply(thumbOptionsFor(holder.style))
+                    .into(holder.thumb);
+        }
+    }
+
+    @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         // Re-apply width only when changed (e.g. rotation) to avoid redundant requestLayout() on scroll.
         ViewGroup.LayoutParams itemLp = holder.itemView.getLayoutParams();
@@ -512,13 +587,7 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
 
         bindWatchedBar(holder.progress, holder.duration, video);
 
-        Context thumbCtx = holder.itemView.getContext();
-        if (isContextAlive(thumbCtx)) {
-            Glide.with(thumbCtx)
-                    .load(video.getCardImageUrl())
-                    .apply(thumbOptionsFor(holder.style))
-                    .into(holder.thumb);
-        }
+        bindThumbnail(holder, video, position);
 
         bindAvatar(holder, video, resolvedChannel);
 

@@ -1,0 +1,80 @@
+package com.liskovsoft.smartyoutubetv2.mobile.ui.channel;
+
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.util.Log;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import com.liskovsoft.sharedutils.okhttp.OkHttpManager;
+import com.liskovsoft.youtubeapi.common.helpers.PostDataHelper;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+/**
+ * Fetches YouTube Channel Community Posts via InnerTube `/youtubei/v1/browse` and decodes them
+ * through TubeTube's zero-DOM Rust parser ({@link ChannelCommunityParser}).
+ */
+final class MobileChannelCommunityLoader {
+    private static final String TAG = "ChannelPostsLoader";
+    private static final String URL_BROWSE = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false";
+    private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
+
+    private static final ExecutorService sIo = Executors.newSingleThreadExecutor();
+    private static final Handler sMain = new Handler(Looper.getMainLooper());
+
+    interface Callback {
+        void onLoaded(@NonNull ChannelCommunityParser.ParsedPage page);
+        void onError();
+    }
+
+    private MobileChannelCommunityLoader() {}
+
+    static void load(@NonNull String channelId, @Nullable String continuationToken, @NonNull Callback cb) {
+        sIo.execute(() -> {
+            try {
+                String fields;
+                if (!TextUtils.isEmpty(continuationToken)) {
+                    fields = "\"continuation\":\"" + escape(continuationToken) + "\"";
+                } else {
+                    fields = "\"browseId\":\"" + escape(channelId)
+                            + "\",\"params\":\"" + ChannelTabsPolicy.PARAMS_POSTS + "\"";
+                }
+                String bodyJson = PostDataHelper.createQueryWeb(fields);
+                Request req = new Request.Builder()
+                        .url(URL_BROWSE)
+                        .header("Content-Type", "application/json")
+                        .post(RequestBody.create(JSON, bodyJson))
+                        .build();
+                OkHttpClient client = OkHttpManager.instance().getClient();
+                try (Response resp = client.newCall(req).execute()) {
+                    ResponseBody body = resp.body();
+                    if (resp.isSuccessful() && body != null) {
+                        byte[] rawBytes = body.bytes();
+                        ChannelCommunityParser.ParsedPage page = ChannelCommunityParser.parseBytes(rawBytes);
+                        sMain.post(() -> cb.onLoaded(page));
+                        return;
+                    }
+                }
+                sMain.post(cb::onError);
+            } catch (Throwable t) {
+                Log.d(TAG, "load community posts failed: " + t.getMessage());
+                sMain.post(cb::onError);
+            }
+        });
+    }
+
+    private static String escape(String s) {
+        return s.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+}

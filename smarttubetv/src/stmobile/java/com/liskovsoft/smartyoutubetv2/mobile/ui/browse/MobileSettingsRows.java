@@ -17,9 +17,13 @@ import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineSupport;
 import com.liskovsoft.smartyoutubetv2.mobile.stats.StatsDialogs;
 import com.liskovsoft.smartyoutubetv2.mobile.stats.StatsReporter;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.about.MobileAboutActivity;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.MobileAudioFxDialog;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.SingleVideoDiskCache;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileAmbientPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileCardAvatarPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDataSaverPrefs;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileIncognitoPrefs;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileInlinePreviewPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileNotificationPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobilePlayerStylePrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileShortsPrefs;
@@ -100,6 +104,22 @@ final class MobileSettingsRows {
                     context.getString(R.string.mobile_data_saver_title),
                     () -> showDataSaverToggle(context),
                     R.drawable.settings_player_style));
+            items.add(new SettingsItem(
+                    context.getString(R.string.mobile_equalizer_title),
+                    () -> MobileAudioFxDialog.show(context, null),
+                    R.drawable.settings_player_style));
+            items.add(new SettingsItem(
+                    context.getString(R.string.mobile_ambient_mode_title),
+                    () -> showAmbientModeToggle(context),
+                    R.drawable.settings_theme));
+            items.add(new SettingsItem(
+                    context.getString(R.string.mobile_inline_preview_title),
+                    () -> showInlinePreviewPicker(context),
+                    R.drawable.settings_player_style));
+            items.add(new SettingsItem(
+                    context.getString(R.string.mobile_incognito_title),
+                    () -> showIncognitoToggle(context),
+                    R.drawable.browse_title_account));
             if (StatsReporter.isConfigured(context)) {
                 items.add(new SettingsItem(
                         context.getString(R.string.mobile_stats_title),
@@ -349,6 +369,56 @@ final class MobileSettingsRows {
                         boolean[] net = MobileDataSaverPrefs.inspectActiveNetwork(context);
                         SingleVideoDiskCache.onNetworkMeteredChanged(net[0], net[1], enable);
                     }
+                })
+                .show();
+    }
+
+    private static void showAmbientModeToggle(Activity context) {
+        String[] labels = {
+                context.getString(R.string.mobile_notifications_option_on),
+                context.getString(R.string.mobile_notifications_option_off),
+        };
+        int checked = MobileAmbientPrefs.isEnabled(context) ? 0 : 1;
+        new AlertDialog.Builder(context)
+                .setTitle(R.string.mobile_ambient_mode_title)
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    MobileAmbientPrefs.setEnabled(context, which == 0);
+                    dialog.dismiss();
+                })
+                .show();
+    }
+
+    private static void showInlinePreviewPicker(Activity context) {
+        String[] labels = {
+                context.getString(R.string.mobile_inline_preview_off),
+                context.getString(R.string.mobile_inline_preview_wifi),
+                context.getString(R.string.mobile_inline_preview_always),
+        };
+        int checked = MobileInlinePreviewPrefs.getMode(context);
+        new AlertDialog.Builder(context)
+                .setTitle(R.string.mobile_inline_preview_title)
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    MobileInlinePreviewPrefs.setMode(context, which);
+                    dialog.dismiss();
+                })
+                .show();
+    }
+
+    private static void showIncognitoToggle(Activity context) {
+        String[] labels = {
+                context.getString(R.string.mobile_incognito_turn_off),
+                context.getString(R.string.mobile_incognito_turn_on),
+        };
+        boolean current = MobileIncognitoPrefs.isEnabled(context);
+        new AlertDialog.Builder(context)
+                .setTitle(R.string.mobile_incognito_title)
+                .setSingleChoiceItems(labels, current ? 1 : 0, (dialog, which) -> {
+                    boolean next = which == 1;
+                    MobileIncognitoPrefs.setEnabled(context, next);
+                    dialog.dismiss();
+                    android.widget.Toast.makeText(context,
+                            next ? R.string.mobile_incognito_enabled_toast : R.string.mobile_incognito_disabled_toast,
+                            android.widget.Toast.LENGTH_SHORT).show();
                 })
                 .show();
     }

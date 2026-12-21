@@ -41,6 +41,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.WatchPr
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.BrowsePresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarService;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.GeneralSettingsPresenter;
+import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.ExoPlayerInitializer;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem;
 import com.liskovsoft.smartyoutubetv2.common.prefs.AppPrefs;
 import com.liskovsoft.smartyoutubetv2.common.prefs.GeneralData;
@@ -60,10 +61,12 @@ import com.liskovsoft.smartyoutubetv2.mobile.ui.miniplayer.MiniPlayerTasks;
 import com.liskovsoft.smartyoutubetv2.mobile.nativecore.TubeTubeRustBridge;
 import com.liskovsoft.smartyoutubetv2.mobile.notifications.NotificationPollWorker;
 import com.liskovsoft.smartyoutubetv2.mobile.stats.StatsReporter;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.MobileAudioFxController;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.MobilePlaybackActivity;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.SingleVideoDiskCache;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.VideoQualitySelector;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileCardAvatarPrefs;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileIncognitoPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileNotificationPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobilePlayerStylePrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileShortsPrefs;
@@ -220,6 +223,8 @@ public class MobileApplication extends MainApplication {
         RxHelper.setupGlobalErrorHandler();
         GlobalPreferences.instance(this);
         WatchProgressPolicy.setEnhancedResumeEnabled(true);
+        MobileIncognitoPrefs.syncOnStartup(this);
+        ExoPlayerInitializer.setAudioSessionHook(MobileAudioFxController.instance(this));
         VideoStateService.instance(this);
         if (GeneralData.instance(this).isProxyEnabled()) {
             try {

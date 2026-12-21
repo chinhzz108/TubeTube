@@ -805,6 +805,112 @@ public final class TubeTubeRustBridge {
         }
     }
 
+    // ---- v0.8.0 APIs: Transcript parser, Folded search, Ambient pixel sampler, Comments/Community zero-DOM JSON ----
+
+    /** Zero-regex Rust subtitle parser (XML srv1/srv3, WebVTT, SRT, JSON3) returning `TTTR` v1 bytes. */
+    public static byte[] parseTranscriptFlat(byte[] rawBytes) {
+        if (!sNativeLoaded || rawBytes == null || rawBytes.length == 0) {
+            return null;
+        }
+        return nativeParseTranscriptFlat(rawBytes);
+    }
+
+    /** Vietnamese-diacritic-folded multi-word AND filter over `[u32 count][u32 len, utf8]*` packed texts. */
+    public static int[] filterFoldedIndices(byte[] packedTexts, String query) {
+        if (packedTexts == null || packedTexts.length < 4) {
+            return new int[0];
+        }
+        if (sNativeLoaded) {
+            int[] res = nativeFilterFoldedIndices(packedTexts, query != null ? query : "");
+            if (res != null) {
+                return res;
+            }
+        }
+        return filterFoldedIndicesJava(packedTexts, query);
+    }
+
+    /** Native Rust ARGB dominant-color extractor for Ambient Mode (skips letterbox bars, clamps luminance). */
+    public static int extractAmbientColor(int[] pixels) {
+        if (sNativeLoaded && pixels != null && pixels.length > 0) {
+            return nativeExtractAmbientColor(pixels);
+        }
+        return 0;
+    }
+
+    /** Zero-DOM Rust extractor for YouTube `sortFilterSubMenuRenderer` `[topToken, newestToken]`. */
+    public static String[] extractCommentSortTokens(byte[] utf8Json) {
+        if (!sNativeLoaded || utf8Json == null || utf8Json.length == 0) {
+            return null;
+        }
+        byte[] flat = nativeExtractCommentSortTokens(utf8Json);
+        if (flat == null || flat.length < 8) {
+            return null;
+        }
+        int len0 = getIntLE(flat, 0);
+        if (len0 < 0 || 4 + len0 + 4 > flat.length) {
+            return null;
+        }
+        String t0 = len0 > 0 ? new String(flat, 4, len0, UTF_8) : null;
+        int pos1 = 4 + len0;
+        int len1 = getIntLE(flat, pos1);
+        if (len1 < 0 || pos1 + 4 + len1 > flat.length) {
+            return null;
+        }
+        String t1 = len1 > 0 ? new String(flat, pos1 + 4, len1, UTF_8) : null;
+        return new String[]{t0, t1};
+    }
+
+    /** Zero-DOM Rust streaming parser for YouTube comments JSON (`TTCM` v1 flat buffer). */
+    public static byte[] parseCommentsPageJson(byte[] utf8Json) {
+        if (!sNativeLoaded || utf8Json == null || utf8Json.length == 0) {
+            return null;
+        }
+        return nativeParseCommentsPageJson(utf8Json);
+    }
+
+    /** Zero-DOM Rust streaming parser for YouTube Channel Community Posts JSON (`TTCP` v1 flat buffer). */
+    public static byte[] parseCommunityPostsJson(byte[] utf8Json) {
+        if (!sNativeLoaded || utf8Json == null || utf8Json.length == 0) {
+            return null;
+        }
+        return nativeParseCommunityPostsJson(utf8Json);
+    }
+
+    private static int[] filterFoldedIndicesJava(byte[] packed, String query) {
+        int count = getIntLE(packed, 0);
+        if (count <= 0 || count > (packed.length - 4) / 4) {
+            return new int[0];
+        }
+        String foldedQ = foldVietnameseAsciiJava(query != null ? query.trim() : "").trim();
+        String[] words = foldedQ.isEmpty() ? new String[0] : foldedQ.split("\\s+");
+        int[] tmp = new int[count];
+        int matchedCount = 0;
+        int pos = 4;
+        for (int i = 0; i < count; i++) {
+            if (pos + 4 > packed.length) break;
+            int blen = getIntLE(packed, pos);
+            pos += 4;
+            if (blen < 0 || pos + blen > packed.length) break;
+            if (words.length == 0) {
+                tmp[matchedCount++] = i;
+            } else {
+                String foldedItem = foldVietnameseAsciiJava(new String(packed, pos, blen, UTF_8));
+                boolean ok = true;
+                for (String w : words) {
+                    if (!w.isEmpty() && !foldedItem.contains(w)) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (ok) tmp[matchedCount++] = i;
+            }
+            pos += blen;
+        }
+        int[] out = new int[matchedCount];
+        System.arraycopy(tmp, 0, out, 0, matchedCount);
+        return out;
+    }
+
     // ---- Pure-Java baselines (host JVM fallback + head-to-head benchmark reference) ----
 
     static int[] filterDedupIndicesJava(String[] ids, boolean[] shorts, boolean hideShorts) {
@@ -2026,4 +2132,10 @@ public final class TubeTubeRustBridge {
     private static native long[] nativeScanUmpFile(String path, int expectedItag);
     private static native long[] nativePlanUmpSeekRanges(String path, int expectedItag, long targetTimeMs, long minSeq);
     private static native long[] nativePlanUmpWindowRanges(String path, int expectedItag, long targetTimeMs, long minSeq, long maxWindowMs);
+    private static native byte[] nativeParseTranscriptFlat(byte[] rawBytes);
+    private static native int[] nativeFilterFoldedIndices(byte[] packedTexts, String query);
+    private static native int nativeExtractAmbientColor(int[] pixels);
+    private static native byte[] nativeExtractCommentSortTokens(byte[] utf8Json);
+    private static native byte[] nativeParseCommentsPageJson(byte[] utf8Json);
+    private static native byte[] nativeParseCommunityPostsJson(byte[] utf8Json);
 }

@@ -25,4 +25,9 @@
     <item name="action_mobile_video_quality_all" type="id" />
     <item name="action_mobile_chapters" type="id" />
     <item name="action_mobile_chapter_item" type="id" />
+    <item name="action_mobile_transcript" type="id" />
+    <item name="action_mobile_stable_volume" type="id" />
+    <item name="action_mobile_equalizer" type="id" />
+    <item name="action_mobile_ambient_mode" type="id" />
+    <item name="action_mobile_queue_manage" type="id" />
 </resources>

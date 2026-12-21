@@ -23,11 +23,17 @@ import com.bumptech.glide.load.DecodeFormat;
 import com.bumptech.glide.request.RequestOptions;
 import com.liskovsoft.mediaserviceinterfaces.data.CommentItem;
 import com.liskovsoft.smartyoutubetv2.mobile.nativecore.TubeTubeRustBridge;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiMotion;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.TextLinks;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.LikeCountFormatter;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Phone-native comments list. Renders {@link CommentItem}s YouTube-style (avatar, author, date,
@@ -57,6 +63,9 @@ public class MobileCommentsAdapter extends RecyclerView.Adapter<MobileCommentsAd
     }
 
     private final List<Entry> mItems = new ArrayList<>();
+    private final Map<String, CommentSortPolicy.RichBadge> mBadges = new HashMap<>();
+    private final Set<String> mOptimisticLiked = new HashSet<>();
+    private final Set<String> mOptimisticUnliked = new HashSet<>();
     private final OnComment mReplyClick;
     private final OnComment mLikeClick;
     private final OnComment mReplyComposeClick;
@@ -290,10 +299,70 @@ public class MobileCommentsAdapter extends RecyclerView.Adapter<MobileCommentsAd
         }
     }
 
+    /** Merges Pinned and Creator Heart badges keyed by comment ID and refreshes visible rows. */
+    public void mergeBadges(Map<String, CommentSortPolicy.RichBadge> badges) {
+        if (badges == null || badges.isEmpty()) {
+            return;
+        }
+        for (Map.Entry<String, CommentSortPolicy.RichBadge> e : badges.entrySet()) {
+            String id = e.getKey();
+            CommentSortPolicy.RichBadge add = e.getValue();
+            if (TextUtils.isEmpty(id) || add == null || (!add.pinned && !add.hearted)) continue;
+            CommentSortPolicy.RichBadge prev = mBadges.get(id);
+            if (prev == null) {
+                mBadges.put(id, add);
+            } else {
+                mBadges.put(id, new CommentSortPolicy.RichBadge(
+                        prev.pinned || add.pinned, prev.hearted || add.hearted));
+            }
+        }
+        notifyDataSetChanged();
+    }
+
+    /** Clears rich badges when switching videos or sort tabs. */
+    public void clearBadges() {
+        mBadges.clear();
+    }
+
+    /** Optimistically toggles like state & count immediately on tap for crisp UI feedback. */
+    public void toggleOptimisticLike(CommentItem item) {
+        if (item == null || TextUtils.isEmpty(item.getId())) {
+            return;
+        }
+        String id = item.getId();
+        boolean currentlyLiked = isEffectivelyLiked(item);
+        if (currentlyLiked) {
+            mOptimisticLiked.remove(id);
+            mOptimisticUnliked.add(id);
+        } else {
+            mOptimisticUnliked.remove(id);
+            mOptimisticLiked.add(id);
+        }
+        for (int i = 0; i < mItems.size(); i++) {
+            if (sameComment(mItems.get(i).item, item)) {
+                notifyItemChanged(i);
+                return;
+            }
+        }
+    }
+
+    private boolean isEffectivelyLiked(CommentItem item) {
+        String id = item != null ? item.getId() : null;
+        if (!TextUtils.isEmpty(id)) {
+            if (mOptimisticLiked.contains(id)) return true;
+            if (mOptimisticUnliked.contains(id)) return false;
+        }
+        return item != null && item.isLiked();
+    }
+
     /** Replace an item in place (e.g. after a like toggle) and refresh its row. */
     public void update(CommentItem item) {
         if (item == null) {
             return;
+        }
+        if (!TextUtils.isEmpty(item.getId())) {
+            mOptimisticLiked.remove(item.getId());
+            mOptimisticUnliked.remove(item.getId());
         }
         for (int i = 0; i < mItems.size(); i++) {
             Entry entry = mItems.get(i);
@@ -404,8 +473,17 @@ public class MobileCommentsAdapter extends RecyclerView.Adapter<MobileCommentsAd
             });
         }
         View.OnClickListener likeClick = v -> {
-            if (mLikeClick != null && h.boundEntry != null && h.boundEntry.item.getNestedCommentsKey() != null) {
-                mLikeClick.onComment(h.boundEntry.item);
+            if (h.boundEntry == null) {
+                return;
+            }
+            CommentItem ci = h.boundEntry.item;
+            if (TextUtils.isEmpty(ci.getId()) && ci.getNestedCommentsKey() == null) {
+                return;
+            }
+            KakashiMotion.hapticTick(v);
+            toggleOptimisticLike(ci);
+            if (mLikeClick != null && ci.getNestedCommentsKey() != null) {
+                mLikeClick.onComment(ci);
             }
         };
         h.likeIcon.setOnClickListener(likeClick);
@@ -436,10 +514,20 @@ public class MobileCommentsAdapter extends RecyclerView.Adapter<MobileCommentsAd
         }
         h.message.setText(entry.linkedMessage != null ? entry.linkedMessage : "");
 
-        String likeCount = item.getLikeCount();
-        h.likeCount.setText(likeCount != null ? likeCount : "");
+        CommentSortPolicy.RichBadge badge = !TextUtils.isEmpty(item.getId()) ? mBadges.get(item.getId()) : null;
+        if (h.pinnedBadge != null) {
+            h.pinnedBadge.setVisibility(badge != null && badge.pinned ? View.VISIBLE : View.GONE);
+        }
+        if (h.heartedBadge != null) {
+            h.heartedBadge.setVisibility(badge != null && badge.hearted ? View.VISIBLE : View.GONE);
+        }
 
-        int likeTint = item.isLiked() ? mAccentColor : mSecondaryColor;
+        boolean liked = isEffectivelyLiked(item);
+        int delta = (liked ? 1 : 0) - (item.isLiked() ? 1 : 0);
+        String displayLikeCount = LikeCountFormatter.applyDelta(item.getLikeCount(), delta);
+        h.likeCount.setText(displayLikeCount != null ? displayLikeCount : "");
+
+        int likeTint = liked ? mAccentColor : mSecondaryColor;
         h.likeIcon.setColorFilter(likeTint, PorterDuff.Mode.SRC_IN);
         h.likeCount.setTextColor(likeTint);
 
@@ -466,7 +554,7 @@ public class MobileCommentsAdapter extends RecyclerView.Adapter<MobileCommentsAd
             h.replyAction.setVisibility(canReply ? View.VISIBLE : View.GONE);
         }
 
-        boolean canLike = item.getNestedCommentsKey() != null;
+        boolean canLike = !TextUtils.isEmpty(item.getId()) || item.getNestedCommentsKey() != null;
         h.likeIcon.setClickable(canLike);
         h.likeCount.setClickable(canLike);
     }
@@ -486,10 +574,12 @@ public class MobileCommentsAdapter extends RecyclerView.Adapter<MobileCommentsAd
 
     static class Holder extends RecyclerView.ViewHolder {
         final ImageView avatar;
+        final TextView pinnedBadge;
         final TextView authorDate;
         final TextView message;
         final ImageView likeIcon;
         final TextView likeCount;
+        final TextView heartedBadge;
         final TextView replyAction;
         final TextView replyCount;
         Entry boundEntry;
@@ -499,10 +589,12 @@ public class MobileCommentsAdapter extends RecyclerView.Adapter<MobileCommentsAd
         Holder(View v) {
             super(v);
             avatar = v.findViewById(R.id.comment_avatar);
+            pinnedBadge = v.findViewById(R.id.comment_pinned_badge);
             authorDate = v.findViewById(R.id.comment_author_date);
             message = v.findViewById(R.id.comment_message);
             likeIcon = v.findViewById(R.id.comment_like_icon);
             likeCount = v.findViewById(R.id.comment_like_count);
+            heartedBadge = v.findViewById(R.id.comment_hearted_badge);
             replyAction = v.findViewById(R.id.comment_reply_action);
             replyCount = v.findViewById(R.id.comment_reply_count);
         }

@@ -46,6 +46,9 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.ChannelPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.views.ChannelView;
 import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
+import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineDialogs;
+import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineDownloads;
+import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineSupport;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardAdapter;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.main.AppResumeRecoveryPolicy;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.miniplayer.MiniPlayerTasks;
@@ -564,7 +567,8 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
                     getString(R.string.mobile_channel_tab_videos),
                     getString(R.string.mobile_channel_tab_shorts),
                     getString(R.string.mobile_channel_tab_live),
-                    getString(R.string.mobile_channel_tab_playlists));
+                    getString(R.string.mobile_channel_tab_playlists),
+                    getString(R.string.mobile_channel_tab_posts));
             mStandardTabsActive = true;
             if (mPager != null) {
                 mPager.setCurrentItem(0, false);
@@ -770,6 +774,30 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
         if (mTabsAdapter.hasTabContent(tabType)
                 || mFetchedTabs.contains(tabType)
                 || mTabsAdapter.isTabLoading(tabType)) {
+            return;
+        }
+        if (tabType == ChannelTabsPolicy.TAB_POSTS) {
+            String channelId = mPresenter.getChannelId();
+            if (channelId == null) {
+                mTabsAdapter.markTabEmpty(tabType);
+                return;
+            }
+            mFetchedTabs.add(tabType);
+            mTabsAdapter.setTabLoading(tabType, true);
+            final int gen = mChannelGeneration;
+            MobileChannelCommunityLoader.load(channelId, null, new MobileChannelCommunityLoader.Callback() {
+                @Override
+                public void onLoaded(@NonNull ChannelCommunityParser.ParsedPage page) {
+                    if (!isAdded() || mTabsAdapter == null || gen != mChannelGeneration) return;
+                    mTabsAdapter.setCommunityPosts(page.posts, false);
+                }
+
+                @Override
+                public void onError() {
+                    if (!isAdded() || mTabsAdapter == null || gen != mChannelGeneration) return;
+                    mTabsAdapter.markTabEmpty(ChannelTabsPolicy.TAB_POSTS);
+                }
+            });
             return;
         }
         String params = ChannelTabsPolicy.paramsForTab(tabType);
@@ -1153,6 +1181,40 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
     };
 
     private final VideoCardAdapter.OnVideoAction mVideoLongClick = video -> {
+        if (video != null && getActivity() != null && OfflineSupport.isSupported()
+                && VideoCardAdapter.styleOf(video) == VideoCardAdapter.STYLE_PLAYLIST) {
+            CharSequence[] items = new CharSequence[] {
+                    getString(R.string.mobile_offline_download_playlist),
+                    getString(R.string.mobile_player_more)
+            };
+            OfflineDialogs.builder(getActivity())
+                    .setTitle(video.getTitle())
+                    .setItems(items, (d, which) -> {
+                        if (which == 0) {
+                            ContentService cs = YouTubeServiceManager.instance().getContentService();
+                            if (cs == null || getActivity() == null) return;
+                            MessageHelpers.showMessage(getContext(), getString(R.string.mobile_offline_playlist_fetching));
+                            RxHelper.execute(
+                                    cs.getGroupObserve(video.mediaItem != null
+                                            ? video.mediaItem : SimpleMediaItem.from(video)),
+                                    mg -> {
+                                        if (!isAdded() || mg == null || getActivity() == null) return;
+                                        VideoGroup vg = VideoGroup.from(mg);
+                                        OfflineDownloads.savePlaylistWithNotice(getActivity(),
+                                                vg != null ? vg.getVideos() : null, video.getTitle());
+                                    },
+                                    err -> {
+                                        if (isAdded()) {
+                                            MessageHelpers.showMessage(getContext(), getString(R.string.mobile_offline_playlist_empty));
+                                        }
+                                    });
+                        } else if (mPresenter != null) {
+                            mPresenter.onVideoItemLongClicked(video);
+                        }
+                    })
+                    .show();
+            return;
+        }
         if (mPresenter != null) {
             mPresenter.onVideoItemLongClicked(video);
         }

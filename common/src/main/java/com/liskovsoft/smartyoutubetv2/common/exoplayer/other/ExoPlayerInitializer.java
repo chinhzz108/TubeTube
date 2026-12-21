@@ -32,6 +32,17 @@ public class ExoPlayerInitializer {
     private final int mMaxBufferBytes;
     private final PlayerData mPlayerData;
     private final PlayerTweaksData mPlayerTweaksData;
+    public interface AudioSessionHook {
+        void onAttachPlayer(SimpleExoPlayer player);
+        void onDetachPlayer(SimpleExoPlayer player);
+    }
+
+    private static volatile AudioSessionHook sAudioSessionHook;
+
+    public static void setAudioSessionHook(AudioSessionHook hook) {
+        sAudioSessionHook = hook;
+    }
+
     private VolumeBooster mVolumeBooster;
     private float mVolumeBoost;
     private SimpleExoPlayer mPlayer;
@@ -161,6 +172,10 @@ public class ExoPlayerInitializer {
             player.addAudioListener(mVolumeBooster);
         }
         mVolumeBoost = Math.max(volume, 1f);
+        AudioSessionHook hook = sAudioSessionHook;
+        if (hook != null && player != null) {
+            hook.onAttachPlayer(player);
+        }
     }
 
     /**
@@ -195,6 +210,11 @@ public class ExoPlayerInitializer {
     }
 
     public void release() {
+        AudioSessionHook hook = sAudioSessionHook;
+        if (hook != null && mPlayer != null) {
+            hook.onDetachPlayer(mPlayer);
+        }
+
         if (mVolumeBooster != null) {
             mVolumeBooster.release();
         }

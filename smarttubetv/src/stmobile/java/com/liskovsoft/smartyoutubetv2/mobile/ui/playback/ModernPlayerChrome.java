@@ -27,6 +27,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.controllers.SponsorBlockController;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.manager.PlayerConstants;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.LiveEdgePolicy;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.SponsorBlockSettingsPresenter;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.SponsorBlockData;
@@ -42,6 +43,8 @@ import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.track.SubtitleTrack;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiMotion;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.SheetDragDismissHelper;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileAmbientPrefs;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileAudioFxPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobilePlayerStylePrefs;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.liskovsoft.smartyoutubetv2.tv.ui.playback.other.VideoPlayerGlue;
@@ -90,6 +93,9 @@ final class ModernPlayerChrome {
     private final ImageButton mPlayPause;
     private final ImageButton mNext;
     private final TextView mTime;
+    private final View mLivePill;
+    private final View mLiveDot;
+    private final TextView mLiveLabel;
     private final ImageButton mFill;
     private final ImageButton mFullscreen;
     private final ModernSeekBar mSeek;
@@ -159,6 +165,12 @@ final class ModernPlayerChrome {
         mPlayPause = mRoot.findViewById(R.id.modern_play_pause);
         mNext = mRoot.findViewById(R.id.modern_next);
         mTime = mRoot.findViewById(R.id.modern_time);
+        mLivePill = mRoot.findViewById(R.id.modern_live_pill);
+        mLiveDot = mRoot.findViewById(R.id.modern_live_dot);
+        mLiveLabel = mRoot.findViewById(R.id.modern_live_label);
+        if (mLivePill != null) {
+            mLivePill.setOnClickListener(v -> jumpToLiveEdge());
+        }
         mFill = mRoot.findViewById(R.id.modern_fill);
         mFullscreen = mRoot.findViewById(R.id.modern_fullscreen);
         mSeek = mRoot.findViewById(R.id.modern_seek);
@@ -639,8 +651,32 @@ final class ModernPlayerChrome {
         mPlayPause.setImageResource(mHost.getPlayWhenReady() ? R.drawable.ic_shorts_pause : R.drawable.ic_shorts_play);
         long duration = mHost.getDurationMs();
         long position = mHost.getPositionMs();
+        Video currentVideo = mHost.getVideo();
+        boolean isLive = currentVideo != null && currentVideo.isLive;
+        if (mLivePill != null) {
+            if (isLive) {
+                mLivePill.setVisibility(View.VISIBLE);
+                mTime.setVisibility(View.GONE);
+                boolean atEdge = LiveEdgePolicy.isAtLiveEdge(position, duration);
+                if (mLiveLabel != null) {
+                    mLiveLabel.setText(LiveEdgePolicy.formatLivePillLabel(
+                            position, duration, mActivity.getString(R.string.mobile_live_badge)));
+                }
+                if (mLiveDot != null) {
+                    android.graphics.drawable.Drawable bg = mLiveDot.getBackground();
+                    if (bg != null) {
+                        bg.mutate().setTint(atEdge ? 0xFFFF3B30 : 0xFF94A3B8);
+                    }
+                }
+            } else {
+                mLivePill.setVisibility(View.GONE);
+                mTime.setVisibility(View.VISIBLE);
+            }
+        }
         if (!mUserSeeking) {
-            mTime.setText(timeWithChapter(position, duration));
+            if (!isLive) {
+                mTime.setText(timeWithChapter(position, duration));
+            }
             mSeek.setProgress(duration > 0 ? (int) (Math.max(0L, position) * SEEK_MAX / duration) : 0);
         }
         mSeek.setSecondaryProgress(ModernSeekBar.computeBufferedProgress(
@@ -847,6 +883,41 @@ final class ModernPlayerChrome {
         lockScreen.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.ic_player_lock));
         actions.add(lockScreen);
 
+        // New v1.1.0 phone features: Interactive Transcript, Stable Volume, Equalizer, Ambient Mode, Up Next Queue.
+        Video curVideo = mHost.getVideo();
+        if (curVideo != null && !TextUtils.isEmpty(curVideo.videoId) && !curVideo.isLive) {
+            Action transcriptRow = new Action(R.id.action_mobile_transcript,
+                    mActivity.getString(R.string.mobile_transcript_row));
+            transcriptRow.setIcon(mCc.getDrawable());
+            actions.add(transcriptRow);
+        }
+
+        boolean stableOn = MobileAudioFxPrefs.isStableVolumeEnabled(mActivity);
+        Action stableRow = new Action(R.id.action_mobile_stable_volume,
+                mActivity.getString(stableOn ? R.string.mobile_stable_volume_on : R.string.mobile_stable_volume_off));
+        stableRow.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.ic_modern_settings));
+        actions.add(stableRow);
+
+        boolean eqOn = MobileAudioFxPrefs.isEqEnabled(mActivity);
+        String eqSummary = eqOn
+                ? AudioFxPolicy.presetName(MobileAudioFxPrefs.getEqPreset(mActivity), MobileAudioFxPrefs.isVietnamese(mActivity))
+                : mActivity.getString(R.string.mobile_notifications_option_off);
+        Action eqRow = new Action(R.id.action_mobile_equalizer,
+                mActivity.getString(R.string.mobile_equalizer_row, eqSummary));
+        eqRow.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.ic_modern_settings));
+        actions.add(eqRow);
+
+        boolean ambientOn = MobileAmbientPrefs.isEnabled(mActivity);
+        Action ambientRow = new Action(R.id.action_mobile_ambient_mode,
+                mActivity.getString(ambientOn ? R.string.mobile_ambient_mode_on : R.string.mobile_ambient_mode_off));
+        ambientRow.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.settings_theme));
+        actions.add(ambientRow);
+
+        Action queueRow = new Action(R.id.action_mobile_queue_manage,
+                mActivity.getString(R.string.mobile_queue_row));
+        queueRow.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.ic_modern_more));
+        actions.add(queueRow);
+
         if (audioTrackChoices().size() > 1) { // dubbed / multi-language audio only
             actions.add(new Action(R.id.action_mobile_audio_track, mActivity.getString(R.string.mobile_player_audio_track)));
         }
@@ -886,6 +957,19 @@ final class ModernPlayerChrome {
         mSheetTitle.setText(R.string.mobile_player_settings);
         mSheetList.setAdapter(new ActionAdapter(actions));
         showSheet(Math.min(actions.size() * dp(SHEET_ROW_HEIGHT_DP), maxSheetListHeight()));
+    }
+
+    private void jumpToLiveEdge() {
+        KakashiMotion.hapticTick(mLivePill);
+        long dur = mHost.getDurationMs();
+        long target = LiveEdgePolicy.computeJumpToLivePositionMs(dur);
+        if (target > 0L) {
+            mHost.setPositionMs(target);
+        }
+        mHost.setPlayWhenReady(true);
+        Toast.makeText(mActivity, R.string.mobile_live_jumped_toast, Toast.LENGTH_SHORT).show();
+        mHost.tickle();
+        update();
     }
 
     /** Offline saving needs a regular (not live) video with an id. */
@@ -1510,7 +1594,13 @@ final class ModernPlayerChrome {
                     ? icon.getConstantState().newDrawable().mutate() : icon : null);
             boolean highlightToggle = (action.getId() == R.id.action_mobile_auto_skip && isAutoSkipEnabledForCurrentVideo())
                     || (action.getId() == R.id.action_mobile_quick_loop
-                        && PlayerData.instance(mActivity).getPlaybackMode() == PlayerConstants.PLAYBACK_MODE_ONE);
+                        && PlayerData.instance(mActivity).getPlaybackMode() == PlayerConstants.PLAYBACK_MODE_ONE)
+                    || (action.getId() == R.id.action_mobile_stable_volume
+                        && MobileAudioFxPrefs.isStableVolumeEnabled(mActivity))
+                    || (action.getId() == R.id.action_mobile_equalizer
+                        && MobileAudioFxPrefs.isEqEnabled(mActivity))
+                    || (action.getId() == R.id.action_mobile_ambient_mode
+                        && MobileAmbientPrefs.isEnabled(mActivity));
             tint(holder.icon, highlightToggle);
             CharSequence label = action.getLabel1() != null ? action.getLabel1() : action.getLabel2();
             holder.label.setText(label != null ? label : "");
@@ -1598,6 +1688,45 @@ final class ModernPlayerChrome {
                 }
                 if (action.getId() == R.id.action_mobile_lock_screen) {
                     setScreenLocked(true);
+                    return;
+                }
+                if (action.getId() == R.id.action_mobile_transcript) {
+                    closeSheet();
+                    MobileTranscriptSheet.show(mActivity, mHost.getVideo(), mHost.getPositionMs(), pos -> {
+                        mHost.setPositionMs(pos);
+                        mHost.setPlayWhenReady(true);
+                        mHost.tickle();
+                    });
+                    return;
+                }
+                if (action.getId() == R.id.action_mobile_stable_volume) {
+                    boolean nextStable = !MobileAudioFxPrefs.isStableVolumeEnabled(mActivity);
+                    MobileAudioFxPrefs.setStableVolumeEnabled(mActivity, nextStable);
+                    MobileAudioFxController.instance(mActivity).applyCurrentSettings();
+                    closeSheet();
+                    Toast.makeText(mActivity,
+                            nextStable ? R.string.mobile_stable_volume_on : R.string.mobile_stable_volume_off,
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (action.getId() == R.id.action_mobile_equalizer) {
+                    closeSheet();
+                    MobileAudioFxDialog.show(mActivity, null);
+                    return;
+                }
+                if (action.getId() == R.id.action_mobile_ambient_mode) {
+                    boolean nextAmbient = !MobileAmbientPrefs.isEnabled(mActivity);
+                    MobileAmbientPrefs.setEnabled(mActivity, nextAmbient);
+                    mHost.refreshAmbientMode();
+                    closeSheet();
+                    Toast.makeText(mActivity,
+                            nextAmbient ? R.string.mobile_ambient_mode_on : R.string.mobile_ambient_mode_off,
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (action.getId() == R.id.action_mobile_queue_manage) {
+                    closeSheet();
+                    MobileQueueSheet.show(mActivity);
                     return;
                 }
                 if (action instanceof AudioTrackAction) {
