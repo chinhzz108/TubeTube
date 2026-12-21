@@ -13,7 +13,7 @@ public class LiveEdgeAndSharePolicyTest {
 
     @Test
     public void liveEdgePolicyComputesLowLatencyJumpAndBehindLabel() {
-        long dur = 3_600_000L; // 1 hour live DVR window
+        long dur = 7_200_000L; // 2 hour live DVR window
         long jump = LiveEdgePolicy.computeJumpToLivePositionMs(dur);
         assertEquals(dur - LiveEdgePolicy.LOW_LATENCY_LIVE_OFFSET_MS, jump);
 
