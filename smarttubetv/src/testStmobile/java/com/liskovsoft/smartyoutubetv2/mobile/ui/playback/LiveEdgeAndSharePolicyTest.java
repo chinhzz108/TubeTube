@@ -20,20 +20,20 @@ public class LiveEdgeAndSharePolicyTest {
         assertTrue(LiveEdgePolicy.isAtLiveEdge(dur - 4_000L, dur));
         assertFalse(LiveEdgePolicy.isAtLiveEdge(dur - 45_000L, dur));
         assertEquals("TRỰC TIẾP", LiveEdgePolicy.formatLivePillLabel(dur - 3_500L, dur, "TRỰC TIẾP"));
-        assertEquals("-0:45 · TRỰC TIẾP", LiveEdgePolicy.formatLivePillLabel(dur - 45_000L, dur, "TRỰC TIẾP"));
-        assertEquals("-1:02:05 · LIVE", LiveEdgePolicy.formatLivePillLabel(dur - 3_725_000L, dur, "LIVE"));
+        assertEquals("-0:45 \u2022 TRỰC TIẾP", LiveEdgePolicy.formatLivePillLabel(dur - 45_000L, dur, "TRỰC TIẾP"));
+        assertEquals("-1:02:05 \u2022 LIVE", LiveEdgePolicy.formatLivePillLabel(dur - 3_725_000L, dur, "LIVE"));
     }
 
     @Test
     public void shareUrlPolicyHandlesTimestampCheckboxAndFormatting() {
         assertEquals("https://youtu.be/dQw4w9WgXcQ",
-                ShareUrlPolicy.buildShareUrl("dQw4w9WgXcQ", 83_000L, false));
+                ShareUrlPolicy.buildShareUrl("dQw4w9WgXcQ", 83, false));
         assertEquals("https://youtu.be/dQw4w9WgXcQ?t=83",
-                ShareUrlPolicy.buildShareUrl("dQw4w9WgXcQ", 83_000L, true));
+                ShareUrlPolicy.buildShareUrl("dQw4w9WgXcQ", 83, true));
         assertEquals("https://youtu.be/dQw4w9WgXcQ",
-                ShareUrlPolicy.buildShareUrl("dQw4w9WgXcQ", 500L, true));
-        assertEquals("1:23", ShareUrlPolicy.formatTimestamp(83_000L));
-        assertEquals("1:05:09", ShareUrlPolicy.formatTimestamp(3_909_000L));
+                ShareUrlPolicy.buildShareUrl("dQw4w9WgXcQ", 0, true));
+        assertEquals("1:23", ShareUrlPolicy.formatTimestamp(83));
+        assertEquals("1:05:09", ShareUrlPolicy.formatTimestamp(3_909));
     }
 
     @Test
