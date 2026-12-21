@@ -62,7 +62,16 @@ public final class MobileTranscriptSheet {
     private static final int MAX_CAPTION_BYTES = 4 * 1024 * 1024;
     private static final long SEARCH_DEBOUNCE_MS = 90L;
     private static final ExecutorService sIo = Executors.newSingleThreadExecutor();
-    private static final Handler sMain = new Handler(Looper.getMainLooper());
+    private static volatile Handler sMain;
+
+    private static Handler mainHandler() {
+        Handler h = sMain;
+        if (h == null) {
+            h = new Handler(Looper.getMainLooper());
+            sMain = h;
+        }
+        return h;
+    }
 
     public interface OnSeek {
         void onSeek(long positionMs);
@@ -195,7 +204,7 @@ public final class MobileTranscriptSheet {
         dialog.setOnDismissListener(d1 -> {
             dismissed[0] = true;
             loadGen[0]++;
-            sMain.removeCallbacks(applyFilter);
+            mainHandler().removeCallbacks(applyFilter);
         });
         dialog.show();
 
@@ -203,8 +212,8 @@ public final class MobileTranscriptSheet {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable s) {
-                sMain.removeCallbacks(applyFilter);
-                sMain.postDelayed(applyFilter, SEARCH_DEBOUNCE_MS);
+                mainHandler().removeCallbacks(applyFilter);
+                mainHandler().postDelayed(applyFilter, SEARCH_DEBOUNCE_MS);
             }
         });
 
@@ -227,7 +236,7 @@ public final class MobileTranscriptSheet {
             sIo.execute(() -> {
                 List<TranscriptParser.Cue> parsed = fetchAndParseTrack(baseUrl);
                 byte[] packed = TranscriptParser.packCuesForSearch(parsed);
-                sMain.post(() -> {
+                mainHandler().post(() -> {
                     if (dismissed[0] || gen != loadGen[0] || !isContextAlive(context)) return;
                     progress.setVisibility(View.GONE);
                     allCues.clear();
@@ -280,7 +289,7 @@ public final class MobileTranscriptSheet {
             } catch (Throwable ignored) {}
 
             int bestIdx = chooseBestTrackIndex(found, deviceLang);
-            sMain.post(() -> {
+            mainHandler().post(() -> {
                 if (dismissed[0] || initGen != loadGen[0] || !isContextAlive(context)) return;
                 if (found.isEmpty()) {
                     progress.setVisibility(View.GONE);

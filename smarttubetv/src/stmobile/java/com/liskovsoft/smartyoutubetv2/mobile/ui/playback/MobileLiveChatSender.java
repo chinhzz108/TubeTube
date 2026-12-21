@@ -45,9 +45,18 @@ public final class MobileLiveChatSender {
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 
     private static final ExecutorService sIo = Executors.newSingleThreadExecutor();
-    private static final Handler sMain = new Handler(Looper.getMainLooper());
+    private static volatile Handler sMain;
     private static final Map<String, String> sSendParamsCache = new ConcurrentHashMap<>();
     private static final AtomicInteger sMsgSeq = new AtomicInteger(1);
+
+    private static Handler mainHandler() {
+        Handler h = sMain;
+        if (h == null) {
+            h = new Handler(Looper.getMainLooper());
+            sMain = h;
+        }
+        return h;
+    }
 
     interface Callback {
         void onSent(@NonNull LiveChatMessage optimistic);
@@ -75,14 +84,14 @@ public final class MobileLiveChatSender {
             try {
                 String auth = MobileCommentComposer.obtainAuthHeaderForActiveAccount(false);
                 if (TextUtils.isEmpty(auth)) {
-                    sMain.post(() -> cb.onError("Session expired. Sign in again.", true));
+                    mainHandler().post(() -> cb.onError("Session expired. Sign in again.", true));
                     return;
                 }
                 String pageId = MobileCommentComposer.getActivePageId();
                 String cacheKey = buildCacheKey(account, pageId, videoId);
                 String sendParams = resolveSendParams(cacheKey, videoId, auth, pageId);
                 if (TextUtils.isEmpty(sendParams)) {
-                    sMain.post(() -> cb.onError("Live chat sending is unavailable on this stream.", false));
+                    mainHandler().post(() -> cb.onError("Live chat sending is unavailable on this stream.", false));
                     return;
                 }
                 int code = postMessage(sendParams, text, auth, pageId, false);
@@ -116,14 +125,14 @@ public final class MobileLiveChatSender {
                     LiveChatMessage msg = new LiveChatMessage(
                             "local_chat_" + System.currentTimeMillis() + "_" + sMsgSeq.incrementAndGet(),
                             author, text, avatar);
-                    sMain.post(() -> cb.onSent(msg));
+                    mainHandler().post(() -> cb.onSent(msg));
                 } else {
                     final int http = code;
-                    sMain.post(() -> cb.onError("Failed to send message (HTTP " + http + ")", http == 401));
+                    mainHandler().post(() -> cb.onError("Failed to send message (HTTP " + http + ")", http == 401));
                 }
             } catch (Throwable t) {
                 Log.w(TAG, "send failed: " + t.getMessage());
-                sMain.post(() -> cb.onError("Couldn't send chat message.", false));
+                mainHandler().post(() -> cb.onError("Couldn't send chat message.", false));
             }
         });
     }

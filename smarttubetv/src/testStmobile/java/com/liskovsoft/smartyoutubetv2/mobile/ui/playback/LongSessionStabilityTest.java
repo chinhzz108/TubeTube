@@ -163,9 +163,14 @@ public class LongSessionStabilityTest {
             WatchProgressPolicy.SaveAction action = WatchProgressPolicy.classifySave(
                     pos, fourHours, false, false, true, true);
             assertEquals(WatchProgressPolicy.SaveAction.SAVE_IN_PROGRESS, action);
-            long resumed = WatchProgressPolicy.resolveResumePositionMs(
+            // Cold reopen applies 2s dialogue context rewind past 15s
+            long coldResumed = WatchProgressPolicy.resolveResumePositionMs(
                     pos, fourHours, 1_000L, 0, 0f, fourHours, false, false, false, 2_000L);
-            assertEquals(pos, resumed);
+            assertEquals(pos - WatchProgressPolicy.COLD_RESUME_REWIND_MS, coldResumed);
+            // Same-session reload (rotation / stall recovery) resumes at the exact millisecond
+            long sameSessionResumed = WatchProgressPolicy.resolveResumePositionMs(
+                    pos, fourHours, 1_000L, 0, 0f, fourHours, false, false, true, 2_000L);
+            assertEquals(pos, sameSessionResumed);
         }
     }
 }

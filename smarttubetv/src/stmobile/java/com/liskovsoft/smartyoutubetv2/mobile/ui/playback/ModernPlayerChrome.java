@@ -121,7 +121,7 @@ final class ModernPlayerChrome {
     private final View mUnlockPill;
     private boolean mScreenLocked;
     private final Runnable mHideUnlockPill = this::hideUnlockPill;
-    private final Runnable mRefreshQualityBadge = () -> mHost.refreshPortraitQualityBadge(currentQualityBadgeLabel());
+    private final Runnable mRefreshQualityBadge = this::refreshPortraitQualityBadgeNow;
     private boolean mSheetShowsUpNext;
     private boolean mChromeShown;
     private boolean mSheetClosing;
@@ -739,6 +739,10 @@ final class ModernPlayerChrome {
         if (mUnlockPill != null && mScreenLocked) {
             mUnlockPill.animate().alpha(0f).setDuration(260).start();
         }
+    }
+
+    private void refreshPortraitQualityBadgeNow() {
+        mHost.refreshPortraitQualityBadge(currentQualityBadgeLabel());
     }
 
     void revealUnlockPill() {
