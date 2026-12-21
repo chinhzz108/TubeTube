@@ -263,4 +263,43 @@ public class AdaptiveQualityPolicyTest {
                 true, false, true, 1.0f, true, false, 50_000, false);
         assertEquals(AdaptiveQualityPolicy.Action.KEEP, blip2.action);
     }
+
+    @Test
+    public void cellularDataSaverCapsFast5gAutoAt720p30AndStepsDownOnWifiToCellularHandover() {
+        List<AdaptiveQualityPolicy.Tier> tiers = sampleTiers();
+        AdaptiveQualityPolicy fast5g = new AdaptiveQualityPolicy();
+        fast5g.seedThroughputKbps(50_000); // ultra-fast 5G
+
+        // With Data Saver ON (default): even 50 Mbps 5G caps initial Auto at 720p30 (never 1080p60!)
+        assertEquals(720, AdaptiveQualityPolicy.recommendedInitialMaxHeight(false, true, 80_000, 50_000, true));
+        AdaptiveQualityPolicy.Decision init5g = fast5g.decideInitialTier(0L, tiers, 1, false, true, 80_000, true);
+        assertEquals(AdaptiveQualityPolicy.Action.STEP_DOWN, init5g.action);
+        assertEquals("720p", init5g.target.label);
+        // Should immediately apply initial switch when 1080p60 exceeds cellular 720p30 cap
+        assertTrue(AdaptiveQualityPolicy.shouldApplyInitialSwitch(
+                tiers.get(1), init5g, true, 5_000L, false, true, true));
+
+        // Auto upgrade on 5G with Data Saver ON must NOT step above 720p30!
+        AdaptiveQualityPolicy.Decision noUpgrade = fast5g.evaluate(
+                40_000L, tiers, 3, 20_000L, 300_000L, 25_000L, 25_000L,
+                true, true, false, 1.0f, false, true, 80_000, false, true);
+        assertEquals(AdaptiveQualityPolicy.Action.KEEP, noUpgrade.action);
+
+        // Mid-video handover from Wi-Fi (playing 1080p60, index 1) to metered 4G/5G steps down to 720p30
+        AdaptiveQualityPolicy handover = new AdaptiveQualityPolicy();
+        handover.seedThroughputKbps(25_000);
+        AdaptiveQualityPolicy.Decision capDrop = handover.evaluate(
+                30_000L, tiers, 1, 45_000L, 600_000L, 14_000L, 14_000L,
+                true, true, false, 1.0f, false, true, 40_000, false, true);
+        assertEquals(AdaptiveQualityPolicy.Action.STEP_DOWN, capDrop.action);
+        assertEquals("720p", capDrop.target.label);
+
+        // When user turns Data Saver OFF: 5G can use full 1080p60 Auto again
+        assertEquals(1080, AdaptiveQualityPolicy.recommendedInitialMaxHeight(false, true, 80_000, 50_000, false));
+        AdaptiveQualityPolicy unrestricted5g = new AdaptiveQualityPolicy();
+        unrestricted5g.seedThroughputKbps(50_000);
+        AdaptiveQualityPolicy.Decision unrestricted = unrestricted5g.decideInitialTier(0L, tiers, 3, false, true, 80_000, false);
+        assertEquals(AdaptiveQualityPolicy.Action.STEP_UP, unrestricted.action);
+        assertEquals("1080p60", unrestricted.target.label);
+    }
 }

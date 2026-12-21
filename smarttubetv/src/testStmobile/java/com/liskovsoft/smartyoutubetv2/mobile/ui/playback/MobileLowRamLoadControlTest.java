@@ -111,4 +111,18 @@ public class MobileLowRamLoadControlTest {
         loadControl.onStopped();
         assertEquals(0L, MobileLowRamLoadControl.getLastRamBufferedMs());
     }
+
+    @Test
+    public void cellularDataSaverCapsForwardRamBufferAt14sWithoutAffectingWifiOrLive() {
+        // Metered 4G/5G Data Saver active: allows loading under 14s, pauses at >= 14s (1x speed)
+        assertFalse(MobileLowRamLoadControl.shouldPauseForCellularDataSaver(C.msToUs(8_000L), 1.0f, false, true));
+        assertFalse(MobileLowRamLoadControl.shouldPauseForCellularDataSaver(C.msToUs(13_900L), 1.0f, false, true));
+        assertTrue(MobileLowRamLoadControl.shouldPauseForCellularDataSaver(C.msToUs(14_000L), 1.0f, false, true));
+        // Scales up to 20s cap at 2x playback speed
+        assertFalse(MobileLowRamLoadControl.shouldPauseForCellularDataSaver(C.msToUs(18_000L), 2.0f, false, true));
+        assertTrue(MobileLowRamLoadControl.shouldPauseForCellularDataSaver(C.msToUs(20_000L), 2.0f, false, true));
+        // Unmetered Wi-Fi or Live streams are untouched
+        assertFalse(MobileLowRamLoadControl.shouldPauseForCellularDataSaver(C.msToUs(25_000L), 1.0f, false, false));
+        assertFalse(MobileLowRamLoadControl.shouldPauseForCellularDataSaver(C.msToUs(25_000L), 1.0f, true, true));
+    }
 }

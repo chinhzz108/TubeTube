@@ -313,6 +313,15 @@ public class ViewManager {
         mActivityStack.remove(activity.getClass());
     }
 
+    /**
+     * MOD (phone): clears any stale move-to-back flag when a foreground Activity resumes directly
+     * from Android Recents so {@link #addTop(Activity)} never bounces the user back to Launcher.
+     */
+    public void resetStaleTaskFlags() {
+        mIsMoveToBackEnabled = false;
+        mIsFinished = false;
+    }
+
     private boolean checkMoveViewsToBack(Activity activity) {
         if (mIsMoveToBackEnabled) {
             safeMoveTaskToBack(activity);

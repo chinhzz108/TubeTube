@@ -63,6 +63,8 @@ public final class MobileLowRamLoadControl extends DefaultLoadControl {
 
     /** Latest ExoPlayer in-RAM buffered duration ahead of playhead, observed by Flash prefetchers. */
     private static volatile long sLastRamBufferedMs;
+    /** True while Mobile Data Saver is actively throttling buffer depth on a metered 4G/5G network. */
+    private static volatile boolean sMeteredDataSaverActive;
 
     private final boolean mHasAtLeast4GbRam;
     private final boolean mIsLowBufferMode;
@@ -106,6 +108,21 @@ public final class MobileLowRamLoadControl extends DefaultLoadControl {
     /** Returns ExoPlayer's latest observed in-RAM forward buffer duration in milliseconds. */
     static long getLastRamBufferedMs() {
         return sLastRamBufferedMs;
+    }
+
+    /** Updates whether metered 4G/5G Data Saver should cap forward RAM buffering to 14s. */
+    public static void setMeteredDataSaverActive(boolean active) {
+        sMeteredDataSaverActive = active;
+    }
+
+    /** Pure helper: stops ahead-of-playhead network buffering at 14s on metered 4G/5G Data Saver. */
+    static boolean shouldPauseForCellularDataSaver(
+            long bufferedDurationUs, float playbackSpeed, boolean isLowBufferMode, boolean meteredDataSaverActive) {
+        if (!meteredDataSaverActive || isLowBufferMode) {
+            return false;
+        }
+        long capUs = C.msToUs(CellularDataSaverPolicy.computeCellularRamMaxBufferMs(playbackSpeed));
+        return bufferedDurationUs >= capUs;
     }
 
     /** True when ExoPlayer has enough in-RAM cushion that Flash prefetching won't compete with playback. */
@@ -211,6 +228,9 @@ public final class MobileLowRamLoadControl extends DefaultLoadControl {
             if (totalAllocated < computeSafetyCapBytes()) {
                 return true;
             }
+        }
+        if (shouldPauseForCellularDataSaver(bufferedDurationUs, playbackSpeed, mIsLowBufferMode, sMeteredDataSaverActive)) {
+            return false;
         }
         return super.shouldContinueLoading(bufferedDurationUs, playbackSpeed);
     }

@@ -658,7 +658,10 @@
             android:orientation="vertical"
             android:gravity="center"
             android:background="?android:attr/selectableItemBackground">
-            <ImageView android:layout_width="22dp" android:layout_height="22dp"
+            <ImageView
+                android:id="@+id/shorts_nav_playlists_icon"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
                 android:src="@drawable/ic_shorts_nav_playlists"/>
             <TextView
                 android:id="@+id/shorts_nav_playlists_label"

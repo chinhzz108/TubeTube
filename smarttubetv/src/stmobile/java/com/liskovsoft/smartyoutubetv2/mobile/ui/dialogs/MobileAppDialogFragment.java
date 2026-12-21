@@ -274,6 +274,24 @@ public class MobileAppDialogFragment extends Fragment implements AppDialogView {
             resolvedTitle = categories.get(0).title;
         }
         if (mTitleView != null) {
+            boolean allowFullTitleWrap = false;
+            if (categories != null) {
+                for (OptionCategory cat : categories) {
+                    if (cat != null && cat.type == OptionCategory.TYPE_LONG_TEXT) {
+                        allowFullTitleWrap = true;
+                        break;
+                    }
+                }
+            }
+            if (allowFullTitleWrap) {
+                mTitleView.setSingleLine(false);
+                mTitleView.setMaxLines(Integer.MAX_VALUE);
+                mTitleView.setEllipsize(null);
+            } else {
+                mTitleView.setSingleLine(true);
+                mTitleView.setMaxLines(1);
+                mTitleView.setEllipsize(TextUtils.TruncateAt.END);
+            }
             mTitleView.setText(TextUtils.isEmpty(resolvedTitle) ? "" : resolvedTitle);
         }
 

@@ -13,6 +13,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.mobile.nativecore.RustFeedCache;
 import com.liskovsoft.smartyoutubetv2.mobile.nativecore.TubeTubeRustBridge;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDataSaverPrefs;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
 
 import java.util.ArrayDeque;
@@ -52,6 +53,10 @@ final class SectionPrefetcher {
                           boolean hideShorts, List<BrowseSection> availableSections,
                           int currentSectionId) {
         if (context == null || availableSections == null || availableSections.isEmpty()) {
+            return;
+        }
+        // Save mobile data: never silently pre-warm 5 unvisited tabs over 4G/5G.
+        if (!MobileDataSaverPrefs.shouldPrefetchTabs(context)) {
             return;
         }
         if (mStartedForAccount && accountTag != null && accountTag.equals(mActiveAccountTag)) {
@@ -114,6 +119,10 @@ final class SectionPrefetcher {
 
     private void runNext() {
         if (mQueue.isEmpty() || mAppContext == null) {
+            return;
+        }
+        if (!MobileDataSaverPrefs.shouldPrefetchTabs(mAppContext)) {
+            cancel();
             return;
         }
         BrowseSection section = mQueue.poll();

@@ -24,8 +24,13 @@ public final class SingleVideoDiskCachePolicy {
     public static final int MAX_FREE_STORAGE_PERCENT = 15;
     /** Default single-video disk prefetch cap on unmetered Wi-Fi (~6-12 min 1080p60 / ~3-4 min 1440p60). */
     public static final long WIFI_BUDGET_BYTES = 360L * MB;
-    /** Conservative single-video disk prefetch cap on metered/cellular networks (~2-4 min). */
-    public static final long CELLULAR_BUDGET_BYTES = 96L * MB;
+    /**
+     * Default single-video disk prefetch cap on metered/cellular networks when Data Saver is ON (0 B):
+     * disables aggressive ahead-of-playhead Flash prefetching on 4G/5G so skipped videos never waste data.
+     */
+    public static final long CELLULAR_BUDGET_BYTES = 0L;
+    /** Cellular cap when user explicitly turns Mobile Data Saver OFF in Settings (~2-4 min). */
+    public static final long CELLULAR_UNRESTRICTED_BUDGET_BYTES = 96L * MB;
     /** Hard upper cap for the SimpleCache LRU evictor itself (gives headroom for atomic fragment swaps). */
     public static final long SIMPLE_CACHE_EVICTOR_MAX_BYTES = 448L * MB;
     /** Minimum useful disk budget required to launch the forward prefetcher. */
@@ -61,15 +66,28 @@ public final class SingleVideoDiskCachePolicy {
     private SingleVideoDiskCachePolicy() {}
 
     /**
-     * Computes the maximum Flash disk prefetch budget in bytes for the single currently-watched video.
-     * Returns 0 when free storage is below {@link #MIN_FREE_STORAGE_BYTES}.
+     * Computes the maximum Flash disk prefetch budget in bytes for the single currently-watched video
+     * with Mobile Data Saver enabled by default (0 B on metered/cellular, 360 MB on unmetered Wi-Fi).
      */
     public static long computeDiskBudgetBytes(boolean isWifi, boolean isMetered, long availableStorageBytes) {
+        return computeDiskBudgetBytes(isWifi, isMetered, availableStorageBytes, true);
+    }
+
+    /**
+     * Computes the maximum Flash disk prefetch budget in bytes for the single currently-watched video.
+     * Returns 0 when free storage is below {@link #MIN_FREE_STORAGE_BYTES} or when Mobile Data Saver
+     * is active on a cellular/metered connection.
+     */
+    public static long computeDiskBudgetBytes(
+            boolean isWifi, boolean isMetered, long availableStorageBytes, boolean dataSaverEnabled) {
         if (availableStorageBytes < MIN_FREE_STORAGE_BYTES) {
             return 0L;
         }
         long storageCap = (availableStorageBytes / 100L) * MAX_FREE_STORAGE_PERCENT;
-        long netCap = (isWifi && !isMetered) ? WIFI_BUDGET_BYTES : CELLULAR_BUDGET_BYTES;
+        boolean unmeteredWifi = isWifi && !isMetered;
+        long netCap = unmeteredWifi
+                ? WIFI_BUDGET_BYTES
+                : (dataSaverEnabled ? CELLULAR_BUDGET_BYTES : CELLULAR_UNRESTRICTED_BUDGET_BYTES);
         long budget = Math.min(netCap, storageCap);
         return budget >= MIN_USEFUL_BUDGET_BYTES ? budget : 0L;
     }

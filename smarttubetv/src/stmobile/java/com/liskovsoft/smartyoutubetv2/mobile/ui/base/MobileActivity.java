@@ -286,6 +286,7 @@ public abstract class MobileActivity extends MotherActivity {
         // Register in the ViewManager activity stack (the TV LeanbackActivity does the same).
         // Without this the stack only tracks TV/Leanback activities, so the player's
         // startParentView() can't see a phone screen as its caller and falls back to Home.
+        getViewManager().resetStaleTaskFlags();
         if (registersInViewStack()) {
             getViewManager().addTop(this);
             // Keep Recents showing only this browse task while browsing (hides parked player task).

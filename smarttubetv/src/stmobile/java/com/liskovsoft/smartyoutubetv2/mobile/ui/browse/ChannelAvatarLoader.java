@@ -12,6 +12,7 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata;
 import com.liskovsoft.sharedutils.rx.RxHelper;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileCardAvatarPrefs;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDataSaverPrefs;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
 
 import java.util.ArrayDeque;
@@ -88,6 +89,28 @@ public final class ChannelAvatarLoader {
         INSTANCE.mUrls.evictAll();
     }
 
+    /**
+     * Cancels stale in-flight avatar metadata requests after returning from Android Recents /
+     * Doze so frozen sockets never permanently wedge {@link #MAX_CONCURRENT}.
+     */
+    public static void cancelStaleInFlight() {
+        Runnable clear = () -> {
+            INSTANCE.mHandler.removeCallbacksAndMessages(null);
+            for (Disposable d : INSTANCE.mActions) {
+                RxHelper.disposeActions(d);
+            }
+            INSTANCE.mActions.clear();
+            INSTANCE.mRunning.clear();
+            INSTANCE.mQueue.clear();
+            INSTANCE.mWaiting.clear();
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            clear.run();
+        } else {
+            INSTANCE.mHandler.post(clear);
+        }
+    }
+
     private ChannelAvatarLoader() {}
 
     /** Cached url, or null (checks tiny viewport L1 then Rust off-heap AvatarStore). */
@@ -120,6 +143,11 @@ public final class ChannelAvatarLoader {
                 cb.onAvatar(channelId, nativeRes);
             }
             // Empty string sentinel = known failed in Rust off-heap negative cache -> skip refetch.
+            return;
+        }
+        // Save 4G/5G mobile data: skip uncached per-card watch-page metadata lookups (~150-250 KB
+        // JSON each) on metered cellular while keeping all cached avatars instant at 0 bytes.
+        if (!MobileDataSaverPrefs.shouldFetchUncachedCardAvatars(context)) {
             return;
         }
         List<Callback> list = mWaiting.get(channelId);
@@ -157,6 +185,10 @@ public final class ChannelAvatarLoader {
     }
 
     private void pump(Context context) {
+        if (!MobileDataSaverPrefs.shouldFetchUncachedCardAvatars(context)) {
+            mQueue.clear();
+            return;
+        }
         while (mRunning.size() < MAX_CONCURRENT && !mQueue.isEmpty()) {
             Video video = mQueue.pollLast(); // newest first: what is on screen now
             if (video == null) {

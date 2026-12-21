@@ -57,6 +57,8 @@ import com.liskovsoft.smartyoutubetv2.mobile.offline.MobileOfflineActivity;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineSupport;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiMotion;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.SwipeInterceptLinearLayout;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.main.AppResumeRecoveryPolicy;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.main.MobileApplication;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileNotificationPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileShortsPrefs;
 import com.liskovsoft.smartyoutubetv2.tv.R;
@@ -135,6 +137,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
     private int mPendingPlayerSectionId = -1;
     private String mLastSeenPlayedKey;
     private boolean mHistoryInvalidatedWhileActive;
+    private long mHandledResumeEpoch = MobileApplication.getResumeEpoch();
     /** Guards automatic signed-out Home fallback to a public feed so we never loop. */
     private boolean mGuestFallbackTried;
 
@@ -301,17 +304,89 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
             }
         }
         updateNotificationsBadge();
-        // Defer presenter resume work by 1 frame so returning from long Recents paints Frame 1 smoothly.
-        if (mContentList != null) {
-            mContentList.post(() -> {
-                if (isAdded() && isResumed() && mPresenter != null) {
-                    mPresenter.onViewResumed();
+        final long resumeEpoch = MobileApplication.getResumeEpoch();
+        final boolean returningFromBackground = resumeEpoch != mHandledResumeEpoch;
+        final long bgMs = returningFromBackground ? MobileApplication.getLastBackgroundDurationMs() : 0L;
+        if (returningFromBackground) {
+            mHandledResumeEpoch = resumeEpoch;
+            if (AppResumeRecoveryPolicy.shouldCancelStaleInFlightRequests(bgMs)) {
+                mPrefetcher.cancel();
+                if (mPresenter != null && mPresenter.hasPendingActions()) {
+                    mPresenter.cancelPendingActions();
+                    mPaginationInFlight = false;
+                    mProgressShowing = false;
+                    if (mProgressBar != null) {
+                        mProgressBar.setVisibility(View.GONE);
+                    }
+                    stopSwipeRefresh();
                 }
-            });
-        } else if (mPresenter != null) {
+            }
+        }
+        // Defer presenter resume work by 1 frame so returning from long Recents paints Frame 1 smoothly.
+        Runnable onResumeWork = () -> {
+            if (!isAdded() || !isResumed() || mPresenter == null) {
+                return;
+            }
+            if (mSections.isEmpty()) {
+                mPresenter.onViewInitialized();
+                return;
+            }
+            if (returningFromBackground) {
+                boolean isSettings = mCurrentSectionId == MediaGroup.TYPE_SETTINGS || mSettingsAdapter != null;
+                boolean shouldSilentRefresh = AppResumeRecoveryPolicy.shouldRefreshBrowseOnResume(
+                        bgMs, isSettings, isLocalDynamicSection(mCurrentSectionId));
+                boolean stuckEmpty = !isSettings && isEmpty() && !mProgressShowing
+                        && (bgMs >= AppResumeRecoveryPolicy.SOCKET_EVICT_IDLE_MS);
+                if (shouldSilentRefresh || stuckEmpty) {
+                    schedulePostBackgroundRefresh();
+                    return;
+                }
+            }
             mPresenter.onViewResumed();
+        };
+        if (mContentList != null) {
+            mContentList.post(onResumeWork);
+        } else {
+            onResumeWork.run();
         }
     }
+
+    /**
+     * Refreshes the visible feed seamlessly after a long stay in Android Recents (when YouTube
+     * continuation tokens & OAuth headers expired), keeping currently visible cards on screen via
+     * SWR so there is zero blank flash while fresh live content arrives.
+     */
+    private void schedulePostBackgroundRefresh() {
+        mCacheHandler.removeCallbacks(mPostBackgroundRefresh);
+        // Wait 350ms so MobileApplication's off-thread socket eviction & OAuth reset complete first.
+        mCacheHandler.postDelayed(mPostBackgroundRefresh, 350L);
+    }
+
+    private final Runnable mPostBackgroundRefresh = () -> {
+        if (!isAdded() || !isResumed() || mPresenter == null || mSettingsAdapter != null
+                || mCurrentSectionId == -1 || mCurrentSectionId == MediaGroup.TYPE_SETTINGS
+                || isLocalDynamicSection(mCurrentSectionId)) {
+            return;
+        }
+        mMemoryCache.invalidate(accountTag(), mCurrentSectionId);
+        mPaginationInFlight = false;
+        if (!isEmpty()) {
+            // Preserve visible cards in place while live SWR response streams in.
+            mShowingCachedSnapshot = true;
+            mAwaitingLiveSwrSwap = true;
+            mCachedSnapshotSectionId = mCurrentSectionId;
+        } else {
+            mShowingCachedSnapshot = false;
+            mAwaitingLiveSwrSwap = false;
+        }
+        BrowseSection presenterSec = mPresenter.getCurrentSection();
+        mPresenterSyncedSectionId = mCurrentSectionId;
+        if (presenterSec == null || presenterSec.getId() != mCurrentSectionId) {
+            mPresenter.onSectionFocused(mCurrentSectionId);
+        } else {
+            mPresenter.refresh(false);
+        }
+    };
 
     @Override
     public void onPause() {
@@ -451,10 +526,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
     }
 
     private int bottomNavSectionId(int tabIdx) {
-        if (tabIdx == 1) {
-            return isHideShorts() ? MediaGroup.TYPE_HISTORY : MediaGroup.TYPE_SHORTS;
-        }
-        return BOTTOM_NAV_SECTION_IDS[tabIdx];
+        return BrowseBottomNavPolicy.sectionIdForTab(tabIdx, isHideShorts());
     }
 
     @Override
@@ -725,8 +797,9 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         if (targetId == mCurrentSectionId) {
             return true;
         }
-        if (targetId == MediaGroup.TYPE_USER_PLAYLISTS) {
-            return isBottomNavTabSelected(3, mCurrentSectionId);
+        int fourthTabId = bottomNavSectionId(BrowseBottomNavPolicy.TAB_FOURTH);
+        if (targetId == fourthTabId) {
+            return isBottomNavTabSelected(BrowseBottomNavPolicy.TAB_FOURTH, mCurrentSectionId);
         }
         return false;
     }
@@ -735,10 +808,6 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         int sectionIndex = indexOfSectionId(targetId);
         if (sectionIndex < 0 && (targetId == MediaGroup.TYPE_MUSIC || targetId == MediaGroup.TYPE_SHORTS)) {
             sectionIndex = findPublicExploreSectionIndex();
-        }
-        // Library tab falls back to History only on standard builds where History isn't tab #2.
-        if (sectionIndex < 0 && targetId == MediaGroup.TYPE_USER_PLAYLISTS && !isHideShorts()) {
-            sectionIndex = indexOfSectionId(MediaGroup.TYPE_HISTORY);
         }
         return sectionIndex;
     }
@@ -775,10 +844,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
             }
             // Avoid duplicating tabs that already have dedicated slots in the Bottom Navigation Bar.
             int id = section.getId();
-            if (id == MediaGroup.TYPE_SHORTS
-                    || id == MediaGroup.TYPE_SUBSCRIPTIONS
-                    || id == MediaGroup.TYPE_USER_PLAYLISTS
-                    || (hideShorts && id == MediaGroup.TYPE_HISTORY)) {
+            if (BrowseBottomNavPolicy.shouldHideSectionPill(id, hideShorts)) {
                 continue;
             }
             final int sectionId = id;
@@ -890,13 +956,24 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         };
 
         // Slot #2 shows History on no-Shorts personal builds and Shorts on standard GitHub builds.
+        boolean hideShorts = isHideShorts();
         if (mNavIcons[1] != null) {
-            mNavIcons[1].setImageResource(isHideShorts()
+            mNavIcons[1].setImageResource(hideShorts
                     ? R.drawable.ic_nav_history : R.drawable.ic_shorts_nav_shorts);
         }
         if (mNavLabels[1] != null) {
-            mNavLabels[1].setText(isHideShorts()
+            mNavLabels[1].setText(hideShorts
                     ? R.string.header_history : R.string.header_shorts);
+        }
+        // Slot #4 replaces Library with History whenever Shorts is enabled (standard builds).
+        boolean fourthIsHistory = BrowseBottomNavPolicy.usesHistoryOnFourthTab(hideShorts);
+        if (mNavIcons[3] != null) {
+            mNavIcons[3].setImageResource(fourthIsHistory
+                    ? R.drawable.ic_nav_history : R.drawable.ic_shorts_nav_playlists);
+        }
+        if (mNavLabels[3] != null) {
+            mNavLabels[3].setText(fourthIsHistory
+                    ? R.string.header_history : R.string.mobile_nav_library);
         }
 
         for (int i = 0; i < mNavTabs.length; i++) {
@@ -954,15 +1031,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
     }
 
     private boolean isBottomNavTabSelected(int tabIdx, int sectionId) {
-        int tabId = bottomNavSectionId(tabIdx);
-        if (tabId == sectionId) {
-            return true;
-        }
-        if (tabId == MediaGroup.TYPE_USER_PLAYLISTS) {
-            return sectionId == MediaGroup.TYPE_PLAYBACK_QUEUE
-                    || (!isHideShorts() && sectionId == MediaGroup.TYPE_HISTORY);
-        }
-        return false;
+        return BrowseBottomNavPolicy.isTabSelected(tabIdx, sectionId, isHideShorts());
     }
 
     private void updateBottomNavSelection(int sectionId) {

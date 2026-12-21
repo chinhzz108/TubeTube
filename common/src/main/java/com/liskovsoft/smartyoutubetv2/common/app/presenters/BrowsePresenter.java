@@ -519,6 +519,14 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         return RxHelper.isAnyActionRunning(mActions);
     }
 
+    /**
+     * MOD (phone): disposes stale in-flight RxJava subscriptions that may have been frozen while
+     * the app sat in Recents / Doze so pagination and tab switches never wedge permanently.
+     */
+    public void cancelPendingActions() {
+        disposeActions();
+    }
+
     public boolean isItemPinned(Video item) {
         Collection<Video> items = getSidebarService().getPinnedItems();
 

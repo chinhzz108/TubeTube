@@ -212,18 +212,25 @@ public final class AdaptiveQualityPolicy {
 
     /**
      * Recommends a fast-start maximum vertical resolution (360 / 720 / 1080) before the first media
-     * segment downloads, so slow/metered connections don't stall on a giant 1080p60 init segment.
+     * segment downloads, so slow/metered connections don't stall or burn data on 1080p60.
      */
     public static int recommendedInitialMaxHeight(boolean isWifi, boolean isMetered,
                                                   int linkDownKbps, int sessionEwmaKbps) {
+        return recommendedInitialMaxHeight(isWifi, isMetered, linkDownKbps, sessionEwmaKbps, true);
+    }
+
+    public static int recommendedInitialMaxHeight(boolean isWifi, boolean isMetered,
+                                                  int linkDownKbps, int sessionEwmaKbps,
+                                                  boolean dataSaverEnabled) {
+        int maxAllowed = CellularDataSaverPolicy.autoMaxHeight(dataSaverEnabled, isWifi, isMetered);
         int effective = effectiveBandwidthKbps(sessionEwmaKbps, isWifi, isMetered, linkDownKbps);
         if (effective < 1_400) {
-            return 360;
+            return Math.min(360, maxAllowed);
         }
         if (effective < 4_200) {
-            return 720;
+            return Math.min(720, maxAllowed);
         }
-        return AUTO_MAX_HEIGHT;
+        return maxAllowed;
     }
 
     /**
@@ -231,9 +238,17 @@ public final class AdaptiveQualityPolicy {
      */
     public Decision decideInitialTier(long nowMs, List<Tier> tiers, int currentIndex,
                                       boolean isWifi, boolean isMetered, int linkDownKbps) {
+        return decideInitialTier(nowMs, tiers, currentIndex, isWifi, isMetered, linkDownKbps, true);
+    }
+
+    public Decision decideInitialTier(long nowMs, List<Tier> tiers, int currentIndex,
+                                      boolean isWifi, boolean isMetered, int linkDownKbps,
+                                      boolean dataSaverEnabled) {
         if (tiers == null || tiers.isEmpty()) {
             return Decision.KEEP;
         }
+        int maxHeight = CellularDataSaverPolicy.autoMaxHeight(dataSaverEnabled, isWifi, isMetered);
+        boolean allowHighFps = CellularDataSaverPolicy.allowHighFpsInAuto(dataSaverEnabled, isWifi, isMetered);
         int effective = effectiveBandwidthKbps(mEwmaKbps, isWifi, isMetered, linkDownKbps);
         int budgetKbps = (int) Math.round(effective * 0.72);
         boolean allowHdr = isWifi && !isMetered && effective >= 8_000;
@@ -242,7 +257,10 @@ public final class AdaptiveQualityPolicy {
         int lowestAutoIdx = -1;
         for (int i = 0; i < tiers.size(); i++) {
             Tier t = tiers.get(i);
-            if (t.bucketHeight > AUTO_MAX_HEIGHT) {
+            if (t.bucketHeight > maxHeight) {
+                continue;
+            }
+            if (t.highFps && !allowHighFps) {
                 continue;
             }
             if (t.hdr && !allowHdr) {
@@ -265,25 +283,40 @@ public final class AdaptiveQualityPolicy {
     }
 
     /**
-     * Guards against self-inflicted startup stutter: once ExoPlayer has already begun decoding a
-     * <= 1080p track (pre-selected by {@link #recommendedInitialMaxHeight} before {@code prepare()}),
-     * do NOT flush the decoder & rebuffer at startup based purely on an unmeasured link-speed guess.
-     * Only apply an initial mid-startup switch if:
-     * <ul>
-     *   <li>The active track exceeds the 1080p Auto cap (e.g. 1440p/4K slipped in), OR</li>
-     *   <li>Playback is genuinely stalling with &lt; 2s RAM buffer and needs an immediate step-down.</li>
-     * </ul>
+     * Guards against self-inflicted startup stutter while still enforcing Auto resolution caps
+     * (1080p on Wi-Fi, 720p30 on metered 4G/5G Data Saver).
      */
     public static boolean shouldApplyInitialSwitch(
             Tier currentTier, Decision initDecision, boolean isPlaying, long ramBufferAheadMs) {
+        return shouldApplyInitialSwitch(currentTier, initDecision, isPlaying, ramBufferAheadMs, true, false, true);
+    }
+
+    public static boolean shouldApplyInitialSwitch(
+            Tier currentTier, Decision initDecision, boolean isPlaying, long ramBufferAheadMs,
+            boolean isWifi, boolean isMetered, boolean dataSaverEnabled) {
         if (currentTier == null || initDecision == null
                 || initDecision.action == Action.KEEP || initDecision.target == null) {
             return false;
         }
-        if (currentTier.bucketHeight > AUTO_MAX_HEIGHT) {
+        if (exceedsAutoCeiling(currentTier, dataSaverEnabled, isWifi, isMetered)) {
             return true;
         }
         return initDecision.action == Action.STEP_DOWN && !isPlaying && ramBufferAheadMs < 2_000L;
+    }
+
+    static boolean exceedsAutoCeiling(Tier tier, boolean dataSaverEnabled, boolean isWifi, boolean isMetered) {
+        if (tier == null) {
+            return false;
+        }
+        int maxHeight = CellularDataSaverPolicy.autoMaxHeight(dataSaverEnabled, isWifi, isMetered);
+        boolean allowHighFps = CellularDataSaverPolicy.allowHighFpsInAuto(dataSaverEnabled, isWifi, isMetered);
+        if (tier.bucketHeight > maxHeight) {
+            return true;
+        }
+        if (tier.highFps && !allowHighFps) {
+            return true;
+        }
+        return tier.hdr && CellularDataSaverPolicy.isDataSaverActive(dataSaverEnabled, isWifi, isMetered);
     }
 
     /**
@@ -325,6 +358,17 @@ public final class AdaptiveQualityPolicy {
                              boolean playWhenReady, boolean isPlaying, boolean isLoading,
                              float playbackSpeed, boolean isWifi, boolean isMetered,
                              int linkDownKbps, boolean isLive) {
+        return evaluate(nowMs, tiers, currentIndex, positionMs, durationMs,
+                ramBufferAheadMs, totalBufferAheadMs, playWhenReady, isPlaying, isLoading,
+                playbackSpeed, isWifi, isMetered, linkDownKbps, isLive, true);
+    }
+
+    public Decision evaluate(long nowMs, List<Tier> tiers, int currentIndex,
+                             long positionMs, long durationMs,
+                             long ramBufferAheadMs, long totalBufferAheadMs,
+                             boolean playWhenReady, boolean isPlaying, boolean isLoading,
+                             float playbackSpeed, boolean isWifi, boolean isMetered,
+                             int linkDownKbps, boolean isLive, boolean dataSaverEnabled) {
         if (tiers == null || tiers.size() <= 1 || currentIndex < 0 || currentIndex >= tiers.size()) {
             return Decision.KEEP;
         }
@@ -393,6 +437,20 @@ public final class AdaptiveQualityPolicy {
         int currentReqKbps = Math.round(current.bitrateKbps * speed);
         boolean canStepDown = currentIndex < tiers.size() - 1;
 
+        // Rule 0 (4G/5G Data Saver handover): if the user switched from Wi-Fi to metered cellular
+        // mid-video while Auto was playing 1080p60/HDR (and video isn't already 100% buffered),
+        // step down cleanly into the 720p30 cellular ceiling so 4G/5G data isn't burned needlessly.
+        if (canStepDown && !nearEnd && !fullyBufferedToEnd
+                && exceedsAutoCeiling(current, dataSaverEnabled, isWifi, isMetered)
+                && (nowMs - mLastSwitchMs) >= MIN_STEP_DOWN_INTERVAL_MS) {
+            int cappedIdx = findHighestAllowedTierIndex(tiers, dataSaverEnabled, isWifi, isMetered);
+            if (cappedIdx > currentIndex) {
+                mLastSwitchMs = nowMs;
+                mBufferDrainStreak = 0;
+                return new Decision(Action.STEP_DOWN, tiers.get(cappedIdx), cappedIdx, "cellular_cap");
+            }
+        }
+
         // Rule A: Emergency rescue if actively stalled/rebuffering.
         // When Flash disk already holds the track, wait slightly longer (4s) before throwing away
         // the cached track so brief decoder/seek hiccups don't needlessly wipe Flash & reload.
@@ -440,7 +498,7 @@ public final class AdaptiveQualityPolicy {
                 && mBufferDrainStreak == 0
                 && (nowMs - mLastSwitchMs) >= upCooldown
                 && (nowMs - mLastStallMs) >= POST_STALL_UP_QUIET_MS) {
-            int nextIdx = findNextAutoUpgradeIndex(tiers, currentIndex, isWifi, isMetered, mEwmaKbps);
+            int nextIdx = findNextAutoUpgradeIndex(tiers, currentIndex, isWifi, isMetered, mEwmaKbps, dataSaverEnabled);
             if (nextIdx >= 0) {
                 Tier next = tiers.get(nextIdx);
                 int nextReqKbps = Math.round(next.bitrateKbps * speed);
@@ -471,13 +529,29 @@ public final class AdaptiveQualityPolicy {
         return tiers.size() - 1;
     }
 
+    private static int findHighestAllowedTierIndex(List<Tier> tiers, boolean dataSaverEnabled,
+                                                   boolean isWifi, boolean isMetered) {
+        for (int i = 0; i < tiers.size(); i++) {
+            if (!exceedsAutoCeiling(tiers.get(i), dataSaverEnabled, isWifi, isMetered)) {
+                return i;
+            }
+        }
+        return tiers.size() - 1;
+    }
+
     private static int findNextAutoUpgradeIndex(List<Tier> tiers, int currentIndex,
-                                                boolean isWifi, boolean isMetered, int ewmaKbps) {
+                                                boolean isWifi, boolean isMetered, int ewmaKbps,
+                                                boolean dataSaverEnabled) {
+        int maxHeight = CellularDataSaverPolicy.autoMaxHeight(dataSaverEnabled, isWifi, isMetered);
+        boolean allowHighFps = CellularDataSaverPolicy.allowHighFpsInAuto(dataSaverEnabled, isWifi, isMetered);
         boolean allowHdr = isWifi && !isMetered && ewmaKbps >= 10_000;
         for (int i = currentIndex - 1; i >= 0; i--) {
             Tier candidate = tiers.get(i);
-            if (candidate.bucketHeight > AUTO_MAX_HEIGHT) {
-                return -1; // reached 1080p Auto ceiling
+            if (candidate.bucketHeight > maxHeight) {
+                return -1; // reached active Auto ceiling (1080p Wi-Fi / 720p30 cellular)
+            }
+            if (candidate.highFps && !allowHighFps) {
+                continue;
             }
             if (candidate.hdr && !allowHdr) {
                 continue;

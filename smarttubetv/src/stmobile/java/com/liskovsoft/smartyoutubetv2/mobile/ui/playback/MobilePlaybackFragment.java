@@ -70,8 +70,11 @@ import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiMotion;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.SheetDragDismissHelper;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.SwipePhysicsPolicy;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.TextLinks;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.browse.BrowseBottomNavPolicy;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.browse.MobileSettingsActivity;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.main.AppResumeRecoveryPolicy;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.main.MobileApplication;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDataSaverPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobilePlayerStylePrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileShortsPrefs;
 import com.liskovsoft.smartyoutubetv2.tv.R;
@@ -104,6 +107,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
     private TextView mTitleView;
     private TextView mExpandView;
     private TextView mDescriptionView;
+    private boolean mDescriptionExpanded;
     private TextView mInfoView;
     private ImageView mBellBtn;
     private LinearLayout mLinkCards;
@@ -304,6 +308,15 @@ public class MobilePlaybackFragment extends PlaybackFragment {
     private FormatItem mPendingVideoRestoreFormat;
     private long mLastRestoreRetryMs;
     private final Runnable mRetryVideoRestore = this::retryPendingVideoRestore;
+    private long mHandledResumeEpoch = MobileApplication.getResumeEpoch();
+    private boolean mStreamNeedsRefreshAfterIdle;
+    private final Runnable mIdleStreamRefresh = () -> {
+        if (!isAdded() || !isEngineInitialized() || getVideo() == null) {
+            return;
+        }
+        android.util.Log.i("TubeTubeNet", "Refreshing stale player stream after long Recents stay");
+        restartEngine();
+    };
 
     /** Real-time network-adaptive video quality controller (Auto mode). */
     private final AdaptiveQualityController mAdaptiveQuality = new AdaptiveQualityController(new AdaptiveQualityController.Host() {
@@ -706,6 +719,12 @@ public class MobilePlaybackFragment extends PlaybackFragment {
     @Override
     public void setPlayWhenReady(boolean play) {
         if (play) {
+            if (mStreamNeedsRefreshAfterIdle && isEngineInitialized() && getVideo() != null) {
+                mStreamNeedsRefreshAfterIdle = false;
+                MobileApplication.prepareFreshNetworkSessionAsync("stale_play_tap", false);
+                mChromeHandler.removeCallbacks(mIdleStreamRefresh);
+                mChromeHandler.postDelayed(mIdleStreamRefresh, 150L);
+            }
             mNetworkResume.onPlayRequested(); // offline hint / revive a player that died offline
         }
         super.setPlayWhenReady(play);
@@ -724,6 +743,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         }
         mBackgroundAudioOnly = false;
         mExitedBgAudioSincePause = false;
+        mStreamNeedsRefreshAfterIdle = false;
         mDeferredVideoFormat = null;
         mPendingVideoRestoreFormat = null;
         mNetworkResume.stop();
@@ -759,9 +779,27 @@ public class MobilePlaybackFragment extends PlaybackFragment {
             blockEngine(true);
         }
         boolean wasBgAudio = mBackgroundAudioOnly || mExitedBgAudioSincePause;
+        boolean wasBgAudioActivelyPlaying = mBackgroundAudioOnly && isEngineInitialized() && isPlaying();
         mExitedBgAudioSincePause = false;
         exitBackgroundAudioOnlyIfVisible("onResume");
         mExitedBgAudioSincePause = false;
+        long resumeEpoch = MobileApplication.getResumeEpoch();
+        if (resumeEpoch != mHandledResumeEpoch) {
+            mHandledResumeEpoch = resumeEpoch;
+            long bgMs = MobileApplication.getLastBackgroundDurationMs();
+            if (AppResumeRecoveryPolicy.shouldMarkPlayerStreamStale(
+                    bgMs, isEngineInitialized() && isPlaying(), wasBgAudioActivelyPlaying)
+                    && isEngineInitialized() && getVideo() != null) {
+                if (getPlayWhenReady()) {
+                    mStreamNeedsRefreshAfterIdle = false;
+                    MobileApplication.prepareFreshNetworkSessionAsync("stale_resume_active", false);
+                    mChromeHandler.removeCallbacks(mIdleStreamRefresh);
+                    mChromeHandler.postDelayed(mIdleStreamRefresh, 250L);
+                } else {
+                    mStreamNeedsRefreshAfterIdle = true;
+                }
+            }
+        }
         int newOrientation = getResources().getConfiguration().orientation;
         MobilePlayerStylePrefs.Style newStyle = MobilePlayerStylePrefs.getStyle(requireContext());
         boolean needsFullLayoutReapply = mLayoutState == 2
@@ -1467,6 +1505,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         // metadata refreshes of the same video).
         if (!TextUtils.equals(mLastVideoId, video.videoId)) {
             mLastVideoId = video.videoId;
+            mStreamNeedsRefreshAfterIdle = false;
             mExactViews = null;
             mUploadDate = null;
             mRawLikeCount = null;
@@ -1494,7 +1533,10 @@ public class MobilePlaybackFragment extends PlaybackFragment {
             mLastDescHashtagsAll = entities.hashtags;
             mLastDescYtLinks = entities.youtubeLinks;
         }
-        mExpandView.setVisibility(TextUtils.isEmpty(video.description) ? View.GONE : View.VISIBLE);
+        updateExpandIndicatorVisibility(video);
+        if (mDescriptionExpanded && mDescriptionView != null) {
+            mDescriptionView.setVisibility(TextUtils.isEmpty(mDescriptionView.getText()) ? View.GONE : View.VISIBLE);
+        }
         refreshInfoLine(video);
         updateBellButton(video);
         loadLinkCards(video);
@@ -1558,6 +1600,14 @@ public class MobilePlaybackFragment extends PlaybackFragment {
                         updateLiveChatEntry(metadata);
                         mExactViews = metadata.getViewCount();
                         mUploadDate = metadata.getPublishedDate();
+                        String fullMetaTitle = metadata.getTitle();
+                        if (mTitleView != null && !TextUtils.isEmpty(fullMetaTitle)) {
+                            CharSequence cur = mTitleView.getText();
+                            if (cur == null || fullMetaTitle.length() > cur.length()) {
+                                mTitleView.setText(fullMetaTitle);
+                                updateExpandIndicatorVisibility(PlaybackPresenter.instance(host).getVideo());
+                            }
+                        }
                         refreshInfoLine(PlaybackPresenter.instance(host).getVideo());
                     }
                     String url = metadata != null ? metadata.getAuthorImageUrl() : null;
@@ -1717,14 +1767,69 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         return "";
     }
 
+    private void updateExpandIndicatorVisibility(@androidx.annotation.Nullable Video video) {
+        if (mExpandView == null) {
+            return;
+        }
+        boolean hasDesc = video != null && !TextUtils.isEmpty(video.description);
+        CharSequence titleCs = mTitleView != null ? mTitleView.getText() : null;
+        boolean longTitleHint = titleCs != null && titleCs.length() > 48;
+        if (hasDesc || longTitleHint || mDescriptionExpanded) {
+            mExpandView.setVisibility(View.VISIBLE);
+        } else {
+            mExpandView.setVisibility(View.GONE);
+        }
+        if (!hasDesc && mTitleView != null) {
+            mTitleView.post(() -> {
+                if (!isAdded() || mExpandView == null || mTitleView == null) {
+                    return;
+                }
+                android.text.Layout layout = mTitleView.getLayout();
+                boolean truncated = false;
+                if (layout != null && layout.getLineCount() > 0) {
+                    int lastLine = layout.getLineCount() - 1;
+                    truncated = layout.getEllipsisCount(lastLine) > 0 || layout.getLineCount() > 2;
+                }
+                if (truncated || mDescriptionExpanded) {
+                    mExpandView.setVisibility(View.VISIBLE);
+                }
+            });
+        }
+    }
+
     private void setDescriptionExpanded(boolean expanded) {
-        if (mDescriptionView != null) {
-            mDescriptionView.setVisibility(expanded ? View.VISIBLE : View.GONE);
-            mExpandView.setText(expanded ? "▴" : "▾");
-            if (mLinkCards != null) {
-                mLinkCards.setVisibility(expanded && mLinkCards.getChildCount() > 0 ? View.VISIBLE : View.GONE);
+        mDescriptionExpanded = expanded;
+        if (mTitleView != null) {
+            if (expanded) {
+                mTitleView.setMaxLines(Integer.MAX_VALUE);
+                mTitleView.setEllipsize(null);
+            } else {
+                mTitleView.setMaxLines(2);
+                mTitleView.setEllipsize(TextUtils.TruncateAt.END);
             }
-            refreshInfoLine(PlaybackPresenter.instance(getContext()).getVideo());
+        }
+        if (mInfoView != null) {
+            if (expanded) {
+                mInfoView.setMaxLines(Integer.MAX_VALUE);
+                mInfoView.setEllipsize(null);
+            } else {
+                mInfoView.setMaxLines(1);
+                mInfoView.setEllipsize(TextUtils.TruncateAt.END);
+            }
+        }
+        if (mDescriptionView != null) {
+            boolean showDescBody = expanded && !TextUtils.isEmpty(mDescriptionView.getText());
+            mDescriptionView.setVisibility(showDescBody ? View.VISIBLE : View.GONE);
+        }
+        if (mExpandView != null) {
+            mExpandView.setText(expanded ? "▴" : "▾");
+        }
+        if (mLinkCards != null) {
+            mLinkCards.setVisibility(expanded && mLinkCards.getChildCount() > 0 ? View.VISIBLE : View.GONE);
+        }
+        Context ctx = getContext();
+        if (ctx != null) {
+            refreshInfoLine(PlaybackPresenter.instance(ctx).getVideo());
         }
     }
 
@@ -1747,7 +1852,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
             return;
         }
 
-        boolean expanded = mDescriptionView != null && mDescriptionView.getVisibility() == View.VISIBLE;
+        boolean expanded = mDescriptionExpanded;
         String views = null;
         String age = null;
 
@@ -3086,6 +3191,10 @@ public class MobilePlaybackFragment extends PlaybackFragment {
 
     @Override
     public void loadStoryboard() {
+        // Save 4G/5G mobile data: skip eager storyboard API & sprite downloads on metered networks.
+        if (!MobileDataSaverPrefs.shouldLoadStoryboard(getContext())) {
+            return;
+        }
         // Modern style uses mModernChrome's StoryboardManager exclusively; skip duplicate TV manager.
         if (mStyle.isModern() && mModernChrome != null) {
             mModernChrome.loadStoryboard(getVideo(), getDurationMs());
@@ -4058,7 +4167,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
 
         View titleRow = activity.findViewById(R.id.mobile_video_title_row);
         titleRow.setOnClickListener(v ->
-                setDescriptionExpanded(mDescriptionView.getVisibility() != View.VISIBLE));
+                setDescriptionExpanded(!mDescriptionExpanded));
         // Description now lives inside the scrollable Up-Next header: do NOT attach
         // ScrollingMovementMethod (which would steal vertical drags from the RecyclerView).
         // Keeping clickable=true lets RecyclerView intercept vertical swipes cleanly while real
@@ -4108,7 +4217,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
                     if (span != null) {
                         span.onClick(mInfoView);
                     } else {
-                        setDescriptionExpanded(mDescriptionView.getVisibility() != View.VISIBLE);
+                        setDescriptionExpanded(!mDescriptionExpanded);
                     }
                 }
                 return true;
@@ -4300,8 +4409,21 @@ public class MobilePlaybackFragment extends PlaybackFragment {
                     navigateToSection(hideShorts ? MediaGroup.TYPE_HISTORY : MediaGroup.TYPE_SHORTS));
             mShortsNavBar.findViewById(R.id.shorts_nav_subscriptions).setOnClickListener(v ->
                     navigateToSection(MediaGroup.TYPE_SUBSCRIPTIONS));
+            boolean fourthIsHistory = BrowseBottomNavPolicy.usesHistoryOnFourthTab(hideShorts);
+            ImageView playlistsNavIcon = mShortsNavBar.findViewById(R.id.shorts_nav_playlists_icon);
+            TextView playlistsNavLabel = mShortsNavBar.findViewById(R.id.shorts_nav_playlists_label);
+            if (playlistsNavIcon != null) {
+                playlistsNavIcon.setImageResource(fourthIsHistory
+                        ? R.drawable.ic_nav_history : R.drawable.ic_shorts_nav_playlists);
+            }
+            if (playlistsNavLabel != null) {
+                playlistsNavLabel.setText(fourthIsHistory
+                        ? R.string.header_history : R.string.mobile_nav_library);
+            }
             mShortsNavBar.findViewById(R.id.shorts_nav_playlists).setOnClickListener(v -> {
-                if (mLayoutState == 2) {
+                if (fourthIsHistory) {
+                    navigateToSection(MediaGroup.TYPE_HISTORY);
+                } else if (mLayoutState == 2) {
                     if (mShortsPlaylistSheet != null
                             && mShortsPlaylistSheet.getVisibility() == View.VISIBLE) {
                         closeShortsPlaylistSheet();

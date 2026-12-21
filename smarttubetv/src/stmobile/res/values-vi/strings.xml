@@ -10,4 +10,7 @@
     <string name="mobile_channel_tab_live">Trực tiếp</string>
     <string name="mobile_channel_tab_playlists">Danh sách phát</string>
     <string name="mobile_channel_tab_empty">Chưa có nội dung</string>
+    <string name="mobile_data_saver_title">Tiết kiệm dữ liệu (4G/5G)</string>
+    <string name="mobile_data_saver_on">Bật: giới hạn Tự động ở 720p30 và tắt tải trước nền khi dùng 4G/5G (Wi-Fi giữ nguyên)</string>
+    <string name="mobile_data_saver_off">Tắt: giữ chất lượng cao và tải trước trên mạng di động</string>
 </resources>

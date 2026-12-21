@@ -34,7 +34,9 @@ import com.google.android.exoplayer2.audio.AudioFocusManager;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 import com.liskovsoft.sharedutils.okhttp.OkHttpManager;
 import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
+import com.liskovsoft.sharedutils.rx.RxHelper;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.manager.PlayerConstants;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoStateService;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.BrowsePresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarService;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.GeneralSettingsPresenter;
@@ -43,6 +45,7 @@ import com.liskovsoft.smartyoutubetv2.common.prefs.AppPrefs;
 import com.liskovsoft.smartyoutubetv2.common.prefs.GeneralData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerTweaksData;
+import com.liskovsoft.smartyoutubetv2.common.proxy.ProxyManager;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.MobileActivity;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.browse.ChannelAvatarLoader;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.browse.MobileBrowseActivity;
@@ -108,14 +111,22 @@ public class MobileApplication extends MainApplication {
     private static final long BACKGROUND_TRIM_DELAY_MS = 1_500L;
     private static final long BACKGROUND_GC_DELAY_MS = 2_500L;
     /** Idle background threshold after which NAT/firewall may have dropped keep-alive TCP sockets. */
-    static final long LONG_BACKGROUND_SOCKET_EVICT_MS = 90_000L;
+    static final long LONG_BACKGROUND_SOCKET_EVICT_MS = AppResumeRecoveryPolicy.SOCKET_EVICT_IDLE_MS;
     /** Long idle threshold after which cached YouTube format URLs / tokens may have expired. */
-    static final long STALE_FORMAT_CACHE_IDLE_MS = 20L * 60L * 1000L;
+    static final long STALE_FORMAT_CACHE_IDLE_MS = AppResumeRecoveryPolicy.FORMAT_CACHE_IDLE_MS;
     private static final int GLIDE_MAX_MEM_CACHE_BYTES = 10 * 1024 * 1024;
     private static final int GLIDE_MAX_BITMAP_POOL_BYTES = 6 * 1024 * 1024;
     private static final int GLIDE_ARRAY_POOL_BYTES = 1 * 1024 * 1024;
 
     private static volatile MobileApplication sInstance;
+    private static final java.util.concurrent.atomic.AtomicLong sResumeEpoch =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+    private static final java.util.concurrent.ExecutorService sRecoveryExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "TubeTube-NetRecovery");
+                t.setDaemon(true);
+                return t;
+            });
 
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
     private java.lang.ref.WeakReference<Activity> mForeground;
@@ -135,6 +146,11 @@ public class MobileApplication extends MainApplication {
         return app != null && app.mStartedActivityCount > 0;
     }
 
+    /** Monotonic counter incremented every time the app transitions from background to foreground. */
+    public static long getResumeEpoch() {
+        return sResumeEpoch.get();
+    }
+
     /** Duration (ms) of the most recent background stay before returning to foreground. */
     public static long getLastBackgroundDurationMs() {
         MobileApplication app = sInstance;
@@ -143,12 +159,12 @@ public class MobileApplication extends MainApplication {
 
     /** Pure helper: whether returning after {@code bgDurationMs} should evict stale idle sockets. */
     static boolean shouldEvictIdleSocketsOnResume(long bgDurationMs) {
-        return bgDurationMs >= LONG_BACKGROUND_SOCKET_EVICT_MS;
+        return AppResumeRecoveryPolicy.shouldEvictIdleSockets(bgDurationMs);
     }
 
     /** Pure helper: whether returning after {@code bgDurationMs} should drop stale format cache. */
     static boolean shouldInvalidateFormatCacheOnResume(long bgDurationMs) {
-        return bgDurationMs >= STALE_FORMAT_CACHE_IDLE_MS;
+        return AppResumeRecoveryPolicy.shouldInvalidateFormatCache(bgDurationMs);
     }
 
     /** Registers a weak callback invoked the instant the entire TubeTube app enters background. */
@@ -196,9 +212,19 @@ public class MobileApplication extends MainApplication {
         // Notifications tab shows the uploads the upload-notifications poll has picked up instead.
         // Set before super.onCreate() so it's in place before BrowsePresenter is ever created.
         BrowsePresenter.sNotificationsSource = () -> MobileNotificationPrefs.getHistory(this);
-        // Ensure GlobalPreferences singleton is initialized before any service/worker runs,
-        // since the inherited TV VideoContentProvider is stripped on phone builds.
+        // Ensure GlobalPreferences singleton & process-wide runtime hooks are ALWAYS initialized
+        // in Application.onCreate() — not only in SplashPresenter.runOnceTasks() — so Android
+        // process death restoration from Recents directly onto Browse/Playback/Channel never
+        // crashes on RxJava UndeliverableException or uninitialized services.
+        RxHelper.setupGlobalErrorHandler();
         GlobalPreferences.instance(this);
+        VideoStateService.instance(this);
+        if (GeneralData.instance(this).isProxyEnabled()) {
+            try {
+                new ProxyManager(this).configureSystemProxy();
+            } catch (Throwable ignored) {
+            }
+        }
         // Save crashes locally for the opt-in crash reports. Installed BEFORE super.onCreate() so
         // upstream's handler (MainApplication.setupGlobalExceptionHandler) wraps this one and the
         // exceptions it deliberately swallows are never recorded as crashes.
@@ -431,33 +457,99 @@ public class MobileApplication extends MainApplication {
     /**
      * Smooth long-multitasking recovery: after sitting in Android's Cached Apps Freezer / Recents,
      * NAT & ISP firewalls silently drop idle keep-alive sockets (causing 10-20s stalls on first
-     * requests) and YouTube format URLs expire. Evict dead idle sockets off-main-thread immediately
-     * (never disrupting live background audio) and refresh stale format cache gently after Frame 1.
+     * requests), in-flight avatar/browse calls freeze, OAuth headers (60 min TTL) & PoToken expire,
+     * and YouTube format/continuation URLs become invalid. Recover cleanly off the main thread
+     * without ever disrupting active background audio playback.
      */
     private void onAppReturnedFromBackground(long bgDurationMs) {
+        sResumeEpoch.incrementAndGet();
+        boolean bgAudioPlaying = isBackgroundPlaybackActive();
+        ViewManager.instance(this).resetStaleTaskFlags();
+        if (!bgAudioPlaying) {
+            ViewManager.instance(this).blockTop(null);
+        }
+        if (AppResumeRecoveryPolicy.shouldCancelStaleInFlightRequests(bgDurationMs)) {
+            ChannelAvatarLoader.cancelStaleInFlight();
+        }
+        if (AppResumeRecoveryPolicy.shouldResetFullServiceSession(bgDurationMs, bgAudioPlaying)) {
+            SectionMemoryCache.clearAllActive();
+            sRecoveryExecutor.execute(() -> {
+                evictIdleSocketsSync("full_reset_" + (bgDurationMs / 1000L) + "s");
+                try {
+                    // Refresh expired OAuth headers (YouTubeSignInService), AppService, and format cache.
+                    com.liskovsoft.youtubeapi.service.YouTubeServiceManager.instance().invalidateCache();
+                    resetPoTokenProvider(true);
+                    com.liskovsoft.youtubeapi.service.YouTubeServiceManager.instance().warmUpCacheIfNeeded();
+                    android.util.Log.i("TubeTubeNet", "Full session reset completed after "
+                            + (bgDurationMs / 60_000L) + "m in background");
+                } catch (Throwable ignored) {
+                }
+            });
+            return;
+        }
         if (shouldEvictIdleSocketsOnResume(bgDurationMs)) {
             evictIdleSocketsAsync("resume_" + (bgDurationMs / 1000L) + "s");
         }
         if (shouldInvalidateFormatCacheOnResume(bgDurationMs)) {
-            mMainHandler.postDelayed(() -> {
+            sRecoveryExecutor.execute(() -> {
                 try {
                     com.liskovsoft.youtubeapi.service.YouTubeServiceManager.instance().invalidateFormatCache();
+                    if (!bgAudioPlaying) {
+                        resetPoTokenProvider(false);
+                    }
                 } catch (Throwable ignored) {
                 }
-            }, 300L);
+            });
         }
     }
 
-    private void evictIdleSocketsAsync(String reason) {
-        new Thread(() -> {
+    /** Public helper for player stale-stream recovery after long Recents pause. */
+    public static void prepareFreshNetworkSessionAsync(String reason, boolean forcePoTokenReset) {
+        sRecoveryExecutor.execute(() -> {
+            evictIdleSocketsSync(reason);
             try {
-                // OkHttp ConnectionPool.evictAll() closes ONLY idle sockets, leaving any active
-                // background audio/video stream untouched while clearing frozen dead sockets.
-                OkHttpManager.instance().getClient().connectionPool().evictAll();
-                android.util.Log.i("TubeTubeNet", "Evicted idle OkHttp sockets (" + reason + ")");
+                com.liskovsoft.youtubeapi.service.YouTubeServiceManager.instance().invalidateFormatCache();
+                resetPoTokenProvider(forcePoTokenReset);
             } catch (Throwable ignored) {
             }
-        }, "TubeTube-NetTrim").start();
+        });
+    }
+
+    private void evictIdleSocketsAsync(String reason) {
+        sRecoveryExecutor.execute(() -> evictIdleSocketsSync(reason));
+    }
+
+    private static void evictIdleSocketsSync(String reason) {
+        try {
+            // OkHttp ConnectionPool.evictAll() closes ONLY idle sockets, leaving any active
+            // background audio/video stream untouched while clearing frozen dead sockets
+            // (shared by OkHttpManager, RetrofitOkHttpHelper, and SabrVodDiskCache).
+            OkHttpManager.instance().getClient().connectionPool().evictAll();
+            android.util.Log.i("TubeTubeNet", "Evicted idle OkHttp sockets (" + reason + ")");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Resets MediaServiceCore's WebPoTokenProvider safely via reflection when expired (or forced
+     * after long Recents idle) so frozen/expired Chromium WebView PoTokens never wedge playback.
+     */
+    private static void resetPoTokenProvider(boolean force) {
+        try {
+            Class<?> cls = Class.forName("com.liskovsoft.youtubeapi.app.potokennp2.WebPoTokenProvider");
+            Object instance = cls.getField("INSTANCE").get(null);
+            boolean expired = force;
+            if (!expired) {
+                Object res = cls.getMethod("isPotExpired").invoke(instance);
+                expired = Boolean.TRUE.equals(res);
+            }
+            if (expired) {
+                cls.getMethod("reset").invoke(instance);
+                android.util.Log.i("TubeTubeNet", "Reset WebPoTokenProvider (force=" + force + ")");
+            }
+        } catch (Throwable ignored) {
+            // Best-effort cleanup (not present on JVM host tests).
+        }
     }
 
     /**

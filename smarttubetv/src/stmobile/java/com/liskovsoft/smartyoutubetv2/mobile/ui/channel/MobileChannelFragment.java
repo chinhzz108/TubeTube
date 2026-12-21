@@ -47,6 +47,8 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.ChannelPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.views.ChannelView;
 import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardAdapter;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.main.AppResumeRecoveryPolicy;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.miniplayer.MiniPlayerTasks;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileShortsPrefs;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
@@ -96,6 +98,8 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
     private static final int SEARCH_GROUP_ID = 112;
     // Our re-sorted Videos tab (the id upstream's sort uses for its replacement row).
     private static final int SORT_GROUP_ID = 144;
+    private static final String STATE_CHANNEL_ID = "tt_channel_id";
+    private static final String STATE_CHANNEL_TITLE = "tt_channel_title";
     private View mSearchBar;
     private EditText mSearchInput;
     private String mSearchQuery;
@@ -231,6 +235,30 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
         mPresenter = ChannelPresenter.instance(getContext());
         mPresenter.setView(this);
 
+        // Process-death recovery: restore saved channelId into the freshly-created ChannelPresenter
+        // singleton, or return cleanly to Home if no channel identity survived.
+        if (savedInstanceState != null && mPresenter.getChannelId() == null) {
+            String savedChannelId = savedInstanceState.getString(STATE_CHANNEL_ID, null);
+            String savedTitle = savedInstanceState.getString(STATE_CHANNEL_TITLE, null);
+            if (!TextUtils.isEmpty(savedChannelId)) {
+                mPresenter.setChannelId(savedChannelId);
+                if (!TextUtils.isEmpty(savedTitle)) {
+                    mTitleView.setText(savedTitle);
+                    if (mHeaderNameView != null) {
+                        mHeaderNameView.setText(savedTitle);
+                    }
+                }
+            } else if (AppResumeRecoveryPolicy.shouldRecoverOrphanedScreen(true, false)) {
+                if (getActivity() != null) {
+                    if (getActivity().isTaskRoot()) {
+                        MiniPlayerTasks.bringHomeForwardForSection(getActivity(), MiniPlayerTasks.SECTION_UNCHANGED);
+                    }
+                    getActivity().finish();
+                }
+                return;
+            }
+        }
+
         initTabsForChannel();
 
         Video channel = mPresenter.getChannel();
@@ -245,6 +273,19 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
         setupSubscribeButton(channel);
 
         mPresenter.onViewInitialized();
+    }
+
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        String channelId = mPresenter != null ? mPresenter.getChannelId() : null;
+        if (!TextUtils.isEmpty(channelId)) {
+            outState.putString(STATE_CHANNEL_ID, channelId);
+        }
+        CharSequence title = mTitleView != null ? mTitleView.getText() : null;
+        if (!TextUtils.isEmpty(title)) {
+            outState.putString(STATE_CHANNEL_TITLE, title.toString());
+        }
     }
 
     /**

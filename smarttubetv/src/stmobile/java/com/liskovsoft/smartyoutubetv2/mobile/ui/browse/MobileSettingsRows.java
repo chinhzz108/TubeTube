@@ -17,7 +17,9 @@ import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineSupport;
 import com.liskovsoft.smartyoutubetv2.mobile.stats.StatsDialogs;
 import com.liskovsoft.smartyoutubetv2.mobile.stats.StatsReporter;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.about.MobileAboutActivity;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.SingleVideoDiskCache;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileCardAvatarPrefs;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDataSaverPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileNotificationPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobilePlayerStylePrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileShortsPrefs;
@@ -94,6 +96,10 @@ final class MobileSettingsRows {
                     context.getString(R.string.mobile_hide_shorts_title),
                     () -> showHideShortsToggle(context),
                     R.drawable.ic_shorts_nav_shorts));
+            items.add(new SettingsItem(
+                    context.getString(R.string.mobile_data_saver_title),
+                    () -> showDataSaverToggle(context),
+                    R.drawable.settings_player_style));
             if (StatsReporter.isConfigured(context)) {
                 items.add(new SettingsItem(
                         context.getString(R.string.mobile_stats_title),
@@ -322,6 +328,26 @@ final class MobileSettingsRows {
                     if (hide != current) {
                         MobileShortsPrefs.setHidden(context, hide);
                         sThemeChanged = true; // recreate Home on return so bottom nav & feeds refresh
+                    }
+                })
+                .show();
+    }
+
+    private static void showDataSaverToggle(Activity context) {
+        String[] labels = {
+                context.getString(R.string.mobile_data_saver_on),
+                context.getString(R.string.mobile_data_saver_off),
+        };
+        boolean current = MobileDataSaverPrefs.isEnabled(context);
+        new AlertDialog.Builder(context)
+                .setTitle(R.string.mobile_data_saver_title)
+                .setSingleChoiceItems(labels, current ? 0 : 1, (dialog, which) -> {
+                    boolean enable = which == 0;
+                    dialog.dismiss();
+                    if (enable != current) {
+                        MobileDataSaverPrefs.setEnabled(context, enable);
+                        boolean[] net = MobileDataSaverPrefs.inspectActiveNetwork(context);
+                        SingleVideoDiskCache.onNetworkMeteredChanged(net[0], net[1], enable);
                     }
                 })
                 .show();

@@ -32,6 +32,7 @@ import com.liskovsoft.smartyoutubetv2.mobile.ui.base.FreeformTouchPolicy;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.ImmersiveBars;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiMotion;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.WindowMetricsSync;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.main.AppResumeRecoveryPolicy;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.miniplayer.MiniPlayerPolicy;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.miniplayer.MiniPlayerState;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.miniplayer.MiniPlayerTasks;
@@ -56,6 +57,8 @@ import java.lang.ref.WeakReference;
  */
 public class MobilePlaybackActivity extends PlaybackActivity {
     private static WeakReference<MobilePlaybackActivity> sCurrentInstance;
+    private static final String STATE_VIDEO_ID = "tt_saved_video_id";
+    private static final String STATE_IS_SHORTS = "tt_saved_is_shorts";
     private MobilePlaybackFragment mMobileFragment;
     // Full-screen button (#46): the orientation it forced, and a sensor watch that hands rotation
     // back to the device once the phone is physically turned to match.
@@ -118,6 +121,26 @@ public class MobilePlaybackActivity extends PlaybackActivity {
                 getSupportFragmentManager().findFragmentByTag(getString(R.string.playback_tag));
         if (fragment instanceof MobilePlaybackFragment) {
             mMobileFragment = (MobilePlaybackFragment) fragment;
+        }
+
+        // Process-death recovery: if Android killed the process while this player sat in Recents
+        // and recreated it directly, restore the saved video identity or return cleanly to Home
+        // instead of leaving the user stuck on a dead black player screen.
+        if (savedInstanceState != null) {
+            PlaybackPresenter presenter = PlaybackPresenter.instance(this);
+            if (presenter.getVideo() == null) {
+                String savedVideoId = savedInstanceState.getString(STATE_VIDEO_ID, null);
+                boolean savedIsShorts = savedInstanceState.getBoolean(STATE_IS_SHORTS, false);
+                if (savedVideoId != null && !savedVideoId.isEmpty()) {
+                    Video restored = Video.from(savedVideoId);
+                    restored.isShorts = savedIsShorts;
+                    presenter.onNewVideo(restored);
+                } else if (AppResumeRecoveryPolicy.shouldRecoverOrphanedScreen(true, false)) {
+                    MiniPlayerTasks.bringHomeForwardForSection(this, MiniPlayerTasks.SECTION_UNCHANGED);
+                    finishReally();
+                    return;
+                }
+            }
         }
 
         applyOrientationForCurrentVideo();
@@ -726,6 +749,19 @@ public class MobilePlaybackActivity extends PlaybackActivity {
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        Video video = PlaybackPresenter.instance(this).getVideo();
+        if (video == null && mMobileFragment != null) {
+            video = mMobileFragment.getVideo();
+        }
+        if (video != null && video.videoId != null && !video.videoId.isEmpty()) {
+            outState.putString(STATE_VIDEO_ID, video.videoId);
+            outState.putBoolean(STATE_IS_SHORTS, video.isShorts);
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         Log.d(TAG_MINI, "player onDestroy: minimised=" + MiniPlayerState.isMinimised() + " finishing=" + isFinishing());
         View decor = getWindow() != null ? getWindow().getDecorView() : null;
@@ -734,7 +770,11 @@ public class MobilePlaybackActivity extends PlaybackActivity {
             decor.setOnSystemUiVisibilityChangeListener(null);
             ViewCompat.setOnApplyWindowInsetsListener(decor, null);
         }
-        if (isFinishing() && (sCurrentInstance == null || sCurrentInstance.get() == this)) {
+        boolean isActivePlayer = sCurrentInstance == null || sCurrentInstance.get() == this;
+        if (isActivePlayer && !isChangingConfigurations()) {
+            MiniPlayerState.setMinimised(false);
+        }
+        if (isFinishing() && isActivePlayer) {
             SleepTimerController.cancel();
         }
         if (sCurrentInstance != null && sCurrentInstance.get() == this) {
@@ -1173,7 +1213,9 @@ public class MobilePlaybackActivity extends PlaybackActivity {
             // minimised state and restore the player cleanly instead of moveTaskToBack() lockout.
             MiniPlayerState.setMinimised(false);
         }
+        getViewManager().resetStaleTaskFlags();
         getViewManager().blockTop(null);
+        getViewManager().addTop(this);
         mCurrentOrientation = getResources().getConfiguration().orientation;
         syncDisplayMetricsToWindow(null);
         mSlidingDown = false;

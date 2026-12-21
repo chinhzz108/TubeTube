@@ -133,6 +133,24 @@ public final class SectionMemoryCache {
         }
     }
 
+    /**
+     * Drops stale in-memory & off-heap snapshots across ALL live caches after a very long stay
+     * in Android Recents (when YouTube continuation tokens have expired) while leaving disk cache
+     * intact for instant SWR fallback.
+     */
+    public static void clearAllActive() {
+        List<SectionMemoryCache> snapshot;
+        synchronized (sLiveCaches) {
+            snapshot = new ArrayList<>(sLiveCaches);
+        }
+        for (int i = 0; i < snapshot.size(); i++) {
+            SectionMemoryCache cache = snapshot.get(i);
+            if (cache != null) {
+                cache.clearAll();
+            }
+        }
+    }
+
     static String key(String accountTag, int sectionId) {
         return (accountTag != null ? accountTag : "guest") + ":" + sectionId;
     }

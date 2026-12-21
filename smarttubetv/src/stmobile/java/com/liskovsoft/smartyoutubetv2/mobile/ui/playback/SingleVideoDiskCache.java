@@ -37,6 +37,7 @@ import com.google.android.exoplayer2.upstream.cache.SimpleCache;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.PlaybackBufferHooks;
 import com.liskovsoft.smartyoutubetv2.mobile.nativecore.TubeTubeRustBridge;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDataSaverPrefs;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -1298,8 +1299,27 @@ public final class SingleVideoDiskCache {
         } catch (Throwable ignored) {
         }
 
-        long budget = SingleVideoDiskCachePolicy.computeDiskBudgetBytes(isWifi, isMetered, availableBytes);
+        long budget = SingleVideoDiskCachePolicy.computeDiskBudgetBytes(
+                isWifi, isMetered, availableBytes, MobileDataSaverPrefs.isEnabled(app));
+        MobileLowRamLoadControl.setMeteredDataSaverActive(
+                CellularDataSaverPolicy.isDataSaverActive(MobileDataSaverPrefs.isEnabled(app), isWifi, isMetered));
         long chunk = SingleVideoDiskCachePolicy.computeVideoChunkBytes(isWifi, isMetered);
         return new NetBudget(budget, chunk);
+    }
+
+    /**
+     * Immediately reacts to Wi-Fi <-> 4G/5G transport switches or Data Saver setting toggles:
+     * cancels any active Flash prefetch the instant the device enters metered Data Saver mode.
+     */
+    public static void onNetworkMeteredChanged(boolean isWifi, boolean isMetered, boolean dataSaverEnabled) {
+        boolean saverActive = CellularDataSaverPolicy.isDataSaverActive(dataSaverEnabled, isWifi, isMetered);
+        MobileLowRamLoadControl.setMeteredDataSaverActive(saverActive);
+        if (saverActive) {
+            cancelPrefetchImmediate("cellular_data_saver");
+            SabrVodDiskCache.cancelImmediate("cellular_data_saver");
+        } else if (sForegroundVisible && !sBackgroundAudioOnly && sDiskCacheActiveForSource && !sCurrentSourceLive) {
+            schedulePrefetchKick(400L);
+            SabrVodDiskCache.onForegroundOrAudioGateChanged(true, "cellular_data_saver_off");
+        }
     }
 }

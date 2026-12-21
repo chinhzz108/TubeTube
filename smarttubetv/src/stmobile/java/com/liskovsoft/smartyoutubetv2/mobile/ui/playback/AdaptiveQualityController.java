@@ -16,6 +16,7 @@ import android.util.Log;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDataSaverPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobilePlayerStylePrefs;
 
 import java.util.List;
@@ -67,6 +68,8 @@ final class AdaptiveQualityController {
     private long mLastRxBytes = -1L;
     private boolean mHasLastNet;
     private boolean mLastIsWifi;
+    private boolean mLastIsMetered;
+    private boolean mLastDataSaver;
     // Cached per-video deduplicated tiers so the 1 Hz tick allocates 0 HashMaps/Strings during playback.
     private List<AdaptiveQualityPolicy.Tier> mCachedTiers;
     private String mCachedTiersVideoId;
@@ -148,9 +151,12 @@ final class AdaptiveQualityController {
             return null;
         }
         NetSnapshot net = readNetwork(ctx);
+        boolean dataSaver = MobileDataSaverPrefs.isEnabled(ctx);
+        MobileLowRamLoadControl.setMeteredDataSaverActive(
+                CellularDataSaverPolicy.isDataSaverActive(dataSaver, net.isWifi, net.isMetered));
         seedFromSessionMemory();
         int maxH = AdaptiveQualityPolicy.recommendedInitialMaxHeight(
-                net.isWifi, net.isMetered, net.linkDownKbps, mPolicy.getEwmaKbps());
+                net.isWifi, net.isMetered, net.linkDownKbps, mPolicy.getEwmaKbps(), dataSaver);
         if (maxH <= 360) {
             return FormatItem.VIDEO_SD_AVC_30;
         }
@@ -190,15 +196,24 @@ final class AdaptiveQualityController {
         // and evaluate actual starvation against ExoPlayer's live RAM buffer.
         boolean isStalling = mInitialAppliedForVideo && playWhenReady && !isPlaying && ramBufferAheadMs < 4_500L;
 
-        // 1. Sample network transport state (detect Wi-Fi <-> Cellular transitions immediately).
+        // 1. Sample network transport state (detect Wi-Fi <-> Cellular & Data Saver transitions immediately).
         NetSnapshot net = readNetwork(ctx);
-        if (mHasLastNet && mLastIsWifi != net.isWifi) {
-            mPolicy.onNetworkChanged(net.isWifi, net.isMetered, net.linkDownKbps);
-            Log.d(TAG, "Network changed: wifi=" + net.isWifi + " metered=" + net.isMetered
-                    + " linkKbps=" + net.linkDownKbps + " ewmaKbps=" + mPolicy.getEwmaKbps());
+        boolean dataSaver = MobileDataSaverPrefs.isEnabled(ctx);
+        boolean netChanged = !mHasLastNet || mLastIsWifi != net.isWifi
+                || mLastIsMetered != net.isMetered || mLastDataSaver != dataSaver;
+        if (netChanged) {
+            if (mHasLastNet && (mLastIsWifi != net.isWifi || mLastIsMetered != net.isMetered)) {
+                mPolicy.onNetworkChanged(net.isWifi, net.isMetered, net.linkDownKbps);
+                Log.d(TAG, "Network changed: wifi=" + net.isWifi + " metered=" + net.isMetered
+                        + " dataSaver=" + dataSaver + " linkKbps=" + net.linkDownKbps
+                        + " ewmaKbps=" + mPolicy.getEwmaKbps());
+            }
+            SingleVideoDiskCache.onNetworkMeteredChanged(net.isWifi, net.isMetered, dataSaver);
         }
         mHasLastNet = true;
         mLastIsWifi = net.isWifi;
+        mLastIsMetered = net.isMetered;
+        mLastDataSaver = dataSaver;
 
         // 2. Build/reuse cached video tiers (avoid rebuilding HashMaps/Lists every 1s).
         List<FormatItem> rawFormats = mHost.getVideoFormats();
@@ -233,9 +248,9 @@ final class AdaptiveQualityController {
             mLastSampleMs = nowMs;
             AdaptiveQualityPolicy.Tier currentTier = tiers.get(currentIdx);
             AdaptiveQualityPolicy.Decision initDecision = mPolicy.decideInitialTier(
-                    nowMs, tiers, currentIdx, net.isWifi, net.isMetered, net.linkDownKbps);
+                    nowMs, tiers, currentIdx, net.isWifi, net.isMetered, net.linkDownKbps, dataSaver);
             if (AdaptiveQualityPolicy.shouldApplyInitialSwitch(
-                    currentTier, initDecision, isPlaying, ramBufferAheadMs)) {
+                    currentTier, initDecision, isPlaying, ramBufferAheadMs, net.isWifi, net.isMetered, dataSaver)) {
                 applyDecision(initDecision, currentTier, ramBufferAheadMs, net);
                 return;
             }
@@ -269,7 +284,7 @@ final class AdaptiveQualityController {
                 nowMs, tiers, currentIdx,
                 positionMs, durationMs, ramBufferAheadMs, bufferAheadMs,
                 playWhenReady, isPlaying, isLoading,
-                mHost.getSpeed(), net.isWifi, net.isMetered, net.linkDownKbps, isLive);
+                mHost.getSpeed(), net.isWifi, net.isMetered, net.linkDownKbps, isLive, dataSaver);
         if (decision.action != AdaptiveQualityPolicy.Action.KEEP && decision.target != null) {
             applyDecision(decision, tiers.get(currentIdx), ramBufferAheadMs, net);
         }

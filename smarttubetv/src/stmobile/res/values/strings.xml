@@ -332,6 +332,11 @@
     <string name="mobile_screen_locked_pill">Screen locked · Tap to unlock</string>
     <string name="mobile_screen_unlocked_toast">Screen unlocked</string>
 
+    <!-- Mobile data saver (4G/5G) -->
+    <string name="mobile_data_saver_title">Save mobile data (4G/5G)</string>
+    <string name="mobile_data_saver_on">On: cap Auto quality at 720p30 and disable background preloading on 4G/5G (Wi-Fi unchanged)</string>
+    <string name="mobile_data_saver_off">Off: full quality and preloading on mobile data</string>
+
     <!-- In-app Rust & performance benchmark -->
     <string name="mobile_about_benchmark">Run Rust performance benchmark</string>
     <string name="mobile_about_benchmark_running">Running Rust vs Java benchmark…</string>

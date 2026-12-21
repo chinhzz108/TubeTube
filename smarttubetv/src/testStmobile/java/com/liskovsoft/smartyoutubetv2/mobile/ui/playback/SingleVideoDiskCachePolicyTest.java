@@ -16,15 +16,19 @@ public class SingleVideoDiskCachePolicyTest {
     public void diskBudgetRespectsNetworkTypeAndFreeStorageSafetyFloor() {
         long plentyStorage = 20L * 1024L * MB; // 20 GB free
         assertEquals(360L * MB, SingleVideoDiskCachePolicy.computeDiskBudgetBytes(true, false, plentyStorage));
-        assertEquals(96L * MB, SingleVideoDiskCachePolicy.computeDiskBudgetBytes(false, true, plentyStorage));
-        // Metered Wi-Fi hotspot still uses conservative cellular cap
-        assertEquals(96L * MB, SingleVideoDiskCachePolicy.computeDiskBudgetBytes(true, true, plentyStorage));
+        // Default Mobile Data Saver ON: disables ahead-of-playhead Flash prefetch on 4G/5G & metered hotspots!
+        assertEquals(0L, SingleVideoDiskCachePolicy.computeDiskBudgetBytes(false, true, plentyStorage));
+        assertEquals(0L, SingleVideoDiskCachePolicy.computeDiskBudgetBytes(true, true, plentyStorage));
+        // Mobile Data Saver explicitly OFF: falls back to conservative 96 MB cellular cap
+        assertEquals(96L * MB, SingleVideoDiskCachePolicy.computeDiskBudgetBytes(false, true, plentyStorage, false));
+        assertEquals(96L * MB, SingleVideoDiskCachePolicy.computeDiskBudgetBytes(true, true, plentyStorage, false));
 
-        // 1 GB free -> 15% cap = ~153 MB (< 360 MB Wi-Fi cap, > 96 MB cellular cap)
+        // 1 GB free -> 15% cap = ~153 MB (< 360 MB Wi-Fi cap, > 96 MB unrestricted cellular cap)
         long oneGbFree = 1024L * MB;
         long wifi1g = SingleVideoDiskCachePolicy.computeDiskBudgetBytes(true, false, oneGbFree);
         assertTrue(wifi1g > 150L * MB && wifi1g <= 155L * MB);
-        assertEquals(96L * MB, SingleVideoDiskCachePolicy.computeDiskBudgetBytes(false, true, oneGbFree));
+        assertEquals(0L, SingleVideoDiskCachePolicy.computeDiskBudgetBytes(false, true, oneGbFree));
+        assertEquals(96L * MB, SingleVideoDiskCachePolicy.computeDiskBudgetBytes(false, true, oneGbFree, false));
 
         // Below 300 MB free storage -> disk prefetch disabled (0 B)
         assertEquals(0L, SingleVideoDiskCachePolicy.computeDiskBudgetBytes(true, false, 299L * MB));

@@ -15,6 +15,8 @@ import androidx.core.view.WindowInsetsCompat;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.CutoutGuard;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.MobileActivity;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.main.AppResumeRecoveryPolicy;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.miniplayer.MiniPlayerTasks;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 
 /**
@@ -79,6 +81,18 @@ public class MobileAppDialogActivity extends MobileActivity {
         mSheetMode = !mPanelMode && AppDialogPresenter.instance(this).isSheetDialog();
 
         super.onCreate(savedInstanceState);
+
+        // Process-death recovery: AppDialogPresenter holds transient dialog/comment receivers
+        // strictly in memory. If Android killed the process in Recents and recreated this overlay
+        // directly, close it cleanly (and lift Home if orphaned) instead of showing a blank sheet.
+        if (AppResumeRecoveryPolicy.shouldRecoverOrphanedScreen(
+                savedInstanceState != null, AppDialogPresenter.instance(this).isDialogShown())) {
+            if (isTaskRoot()) {
+                MiniPlayerTasks.bringHomeForwardForSection(this, MiniPlayerTasks.SECTION_UNCHANGED);
+            }
+            finish();
+            return;
+        }
 
         if (mPanelMode || mSheetMode) {
             // Kill the default slide-in/out; the panel/sheet should appear in place over the player.

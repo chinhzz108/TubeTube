@@ -34,9 +34,13 @@
         <LinearLayout
             android:id="@+id/dialog_header"
             android:layout_width="match_parent"
-            android:layout_height="56dp"
+            android:layout_height="wrap_content"
+            android:minHeight="56dp"
             android:orientation="horizontal"
             android:gravity="center_vertical"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:paddingEnd="12dp"
             android:background="@color/mobile_primary">
 
             <TextView

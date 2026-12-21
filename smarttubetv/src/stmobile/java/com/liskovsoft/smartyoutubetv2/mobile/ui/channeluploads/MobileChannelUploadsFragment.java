@@ -21,6 +21,8 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.ChannelUploadsPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.views.ChannelUploadsView;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardAdapter;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.main.AppResumeRecoveryPolicy;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.miniplayer.MiniPlayerTasks;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 
 /**
@@ -30,6 +32,12 @@ import com.liskovsoft.smartyoutubetv2.tv.R;
  * model is a single uploads stream, not multiple rows).
  */
 public class MobileChannelUploadsFragment extends Fragment implements ChannelUploadsView {
+    private static final String STATE_VIDEO_ID = "tt_uploads_video_id";
+    private static final String STATE_PLAYLIST_ID = "tt_uploads_playlist_id";
+    private static final String STATE_CHANNEL_ID = "tt_uploads_channel_id";
+    private static final String STATE_RELOAD_KEY = "tt_uploads_reload_key";
+    private static final String STATE_TITLE = "tt_uploads_title";
+
     private ChannelUploadsPresenter mPresenter;
     private boolean mFragmentCreated = true;
     private RecyclerView mGrid;
@@ -83,7 +91,49 @@ public class MobileChannelUploadsFragment extends Fragment implements ChannelUpl
 
         mPresenter = ChannelUploadsPresenter.instance(getContext());
         mPresenter.setView(this);
+        if (savedInstanceState != null && mPresenter.getChannel() == null) {
+            String videoId = savedInstanceState.getString(STATE_VIDEO_ID, null);
+            String playlistId = savedInstanceState.getString(STATE_PLAYLIST_ID, null);
+            String channelId = savedInstanceState.getString(STATE_CHANNEL_ID, null);
+            String reloadKey = savedInstanceState.getString(STATE_RELOAD_KEY, null);
+            String title = savedInstanceState.getString(STATE_TITLE, null);
+            boolean hasTarget = !TextUtils.isEmpty(playlistId) || !TextUtils.isEmpty(channelId)
+                    || !TextUtils.isEmpty(reloadKey) || !TextUtils.isEmpty(videoId);
+            if (hasTarget) {
+                Video restored = new Video();
+                restored.videoId = videoId;
+                restored.playlistId = playlistId;
+                restored.channelId = channelId;
+                restored.reloadPageKey = reloadKey;
+                restored.title = title;
+                mPresenter.setChannel(restored);
+                if (!TextUtils.isEmpty(title) && mTitleView != null) {
+                    mTitleView.setText(title);
+                }
+            } else if (AppResumeRecoveryPolicy.shouldRecoverOrphanedScreen(true, false)) {
+                if (getActivity() != null) {
+                    if (getActivity().isTaskRoot()) {
+                        MiniPlayerTasks.bringHomeForwardForSection(getActivity(), MiniPlayerTasks.SECTION_UNCHANGED);
+                    }
+                    getActivity().finish();
+                }
+                return;
+            }
+        }
         mPresenter.onViewInitialized();
+    }
+
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        Video ch = mPresenter != null ? mPresenter.getChannel() : null;
+        if (ch != null) {
+            if (!TextUtils.isEmpty(ch.videoId)) outState.putString(STATE_VIDEO_ID, ch.videoId);
+            if (!TextUtils.isEmpty(ch.playlistId)) outState.putString(STATE_PLAYLIST_ID, ch.playlistId);
+            if (!TextUtils.isEmpty(ch.channelId)) outState.putString(STATE_CHANNEL_ID, ch.channelId);
+            if (!TextUtils.isEmpty(ch.reloadPageKey)) outState.putString(STATE_RELOAD_KEY, ch.reloadPageKey);
+            if (!TextUtils.isEmpty(ch.title)) outState.putString(STATE_TITLE, ch.title);
+        }
     }
 
     @Override

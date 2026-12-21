@@ -3,7 +3,9 @@ package com.liskovsoft.smartyoutubetv2.mobile.notifications;
 import android.content.Context;
 
 import androidx.annotation.NonNull;
+import androidx.work.Constraints;
 import androidx.work.ExistingPeriodicWorkPolicy;
+import androidx.work.NetworkType;
 import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 import androidx.work.Worker;
@@ -20,6 +22,7 @@ import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
 import com.liskovsoft.sharedutils.rx.RxHelper;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDataSaverPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileNotificationPrefs;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
 
@@ -49,8 +52,9 @@ import io.reactivex.disposables.Disposable;
  */
 public class NotificationPollWorker extends Worker {
     private static final String TAG = NotificationPollWorker.class.getSimpleName();
-    private static final String WORK_NAME = "stmobile_upload_notifications";
-    private static final long REPEAT_MINUTES = 15; // WorkManager periodic minimum
+    private static final String LEGACY_WORK_NAME = "stmobile_upload_notifications";
+    private static final String WORK_NAME = "stmobile_upload_notifications_v2";
+    private static final long REPEAT_MINUTES = 30; // Balance freshness vs cellular background data usage
     private static final long FETCH_TIMEOUT_SECONDS = 60;
     /** How much of the current feed to put in the Notifications tab on the first run, so it isn't empty. */
     private static final int SEED_HISTORY_COUNT = 30;
@@ -65,14 +69,20 @@ public class NotificationPollWorker extends Worker {
             return;
         }
         try {
+            WorkManager wm = WorkManager.getInstance(context);
+            wm.cancelUniqueWork(LEGACY_WORK_NAME);
             if (!MobileNotificationPrefs.isEnabled(context)) {
-                WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME);
+                wm.cancelUniqueWork(WORK_NAME);
                 return;
             }
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            Constraints constraints = new Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build();
+            wm.enqueueUniquePeriodicWork(
                     WORK_NAME,
                     ExistingPeriodicWorkPolicy.KEEP, // don't reset the timer on every app start
                     new PeriodicWorkRequest.Builder(NotificationPollWorker.class, REPEAT_MINUTES, TimeUnit.MINUTES)
+                            .setConstraints(constraints)
                             .addTag(WORK_NAME)
                             .build());
         } catch (IllegalStateException e) {
@@ -86,7 +96,9 @@ public class NotificationPollWorker extends Worker {
             return;
         }
         try {
-            WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME);
+            WorkManager wm = WorkManager.getInstance(context);
+            wm.cancelUniqueWork(LEGACY_WORK_NAME);
+            wm.cancelUniqueWork(WORK_NAME);
         } catch (IllegalStateException e) {
             Log.e(TAG, "Unable to cancel upload poll: %s", e.getMessage());
         }
@@ -99,6 +111,10 @@ public class NotificationPollWorker extends Worker {
         GlobalPreferences.instance(context);
 
         if (!MobileNotificationPrefs.isEnabled(context)) {
+            return Result.success();
+        }
+        if (MobileDataSaverPrefs.isSystemBackgroundDataRestricted(context)) {
+            Log.d(TAG, "System Background Data Saver active - deferring upload poll");
             return Result.success();
         }
 
@@ -163,6 +179,7 @@ public class NotificationPollWorker extends Worker {
 
             List<MediaItem> newItems = new ArrayList<>();
             boolean bellOnly = MobileNotificationPrefs.isBellOnly(context);
+            boolean meteredSaver = MobileDataSaverPrefs.isMeteredDataSaverActive(context);
             Map<String, Boolean> bellCache = new HashMap<>();
 
             for (MediaItem item : items) {
@@ -174,6 +191,11 @@ public class NotificationPollWorker extends Worker {
                 if (item.isUpcoming()) {
                     currentIds.remove(videoId); // alert later, when it's out
                 } else if (!item.isShorts()) {
+                    if (bellOnly && meteredSaver) {
+                        // Defer heavy per-video metadata fan-out on metered 4G/5G until unmetered Wi-Fi.
+                        currentIds.remove(videoId);
+                        continue;
+                    }
                     Boolean wanted = bellOnly ? isBellOnAll(service.getMediaItemService(), item, bellCache) : Boolean.TRUE;
                     if (wanted == null) {
                         currentIds.remove(videoId); // couldn't check; retry next poll
