@@ -16,6 +16,8 @@ import com.liskovsoft.youtubeapi.common.helpers.PostDataHelper;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -38,6 +40,7 @@ import okhttp3.ResponseBody;
 public final class MobileCommentsLoader {
     private static final String TAG = "MobileCommentsLoader";
     private static final Charset UTF_8 = Charset.forName("UTF-8");
+    private static final int MAX_RESPONSE_BYTES = 6 * 1024 * 1024;
     private static final String URL_NEXT = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false";
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 
@@ -127,10 +130,26 @@ public final class MobileCommentsLoader {
         try (Response resp = client.newCall(req).execute()) {
             ResponseBody body = resp.body();
             if (resp.isSuccessful() && body != null) {
-                return body.bytes();
+                return readBoundedBytes(body.byteStream(), MAX_RESPONSE_BYTES);
             }
         }
         return null;
+    }
+
+    private static byte[] readBoundedBytes(InputStream is, int maxBytes) throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream(16384);
+        byte[] buf = new byte[8192];
+        int total = 0;
+        int n;
+        while ((n = is.read(buf)) > 0) {
+            int keep = Math.min(n, maxBytes - total);
+            if (keep > 0) {
+                bos.write(buf, 0, keep);
+                total += keep;
+            }
+            if (total >= maxBytes) break;
+        }
+        return bos.toByteArray();
     }
 
     @NonNull

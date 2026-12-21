@@ -25,6 +25,7 @@ public final class MobileAudioFxController implements ExoPlayerInitializer.Audio
     private static MobileAudioFxController sInstance;
 
     private final Context mAppContext;
+    private java.lang.ref.WeakReference<SimpleExoPlayer> mActivePlayer;
     private int mSessionId = 0;
     private Equalizer mEqualizer;
     private DynamicsProcessing mDynamics;
@@ -48,6 +49,13 @@ public final class MobileAudioFxController implements ExoPlayerInitializer.Audio
     @Override
     public synchronized void onAttachPlayer(SimpleExoPlayer player) {
         if (player == null) return;
+        SimpleExoPlayer prev = mActivePlayer != null ? mActivePlayer.get() : null;
+        if (prev != null && prev != player) {
+            try {
+                prev.removeAudioListener(this);
+            } catch (Throwable ignored) {}
+        }
+        mActivePlayer = new java.lang.ref.WeakReference<>(player);
         player.addAudioListener(this);
         int sid = player.getAudioSessionId();
         if (sid > 0) {
@@ -58,8 +66,16 @@ public final class MobileAudioFxController implements ExoPlayerInitializer.Audio
     @Override
     public synchronized void onDetachPlayer(SimpleExoPlayer player) {
         if (player != null) {
-            player.removeAudioListener(this);
+            try {
+                player.removeAudioListener(this);
+            } catch (Throwable ignored) {}
         }
+        SimpleExoPlayer active = mActivePlayer != null ? mActivePlayer.get() : null;
+        // Ignore stale detach from an older ExoPlayer instance if a newer player has already attached.
+        if (player != null && active != null && active != player) {
+            return;
+        }
+        mActivePlayer = null;
         releaseEffects();
         mSessionId = 0;
     }
@@ -68,6 +84,10 @@ public final class MobileAudioFxController implements ExoPlayerInitializer.Audio
     public synchronized void onAudioSessionId(int audioSessionId) {
         if (audioSessionId > 0) {
             bindSession(audioSessionId);
+        } else {
+            // AudioTrack reset (AUDIO_SESSION_ID_UNSET): drop stale native effect handles immediately.
+            releaseEffects();
+            mSessionId = 0;
         }
     }
 
@@ -97,39 +117,45 @@ public final class MobileAudioFxController implements ExoPlayerInitializer.Audio
             return;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            try {
-                if (mDynamics == null) {
-                    DynamicsProcessing.Config.Builder cfg = new DynamicsProcessing.Config.Builder(
-                            DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
-                            1,
-                            false, 0,
-                            true, 1,
-                            false, 0,
-                            true);
-                    mDynamics = new DynamicsProcessing(0, mSessionId, cfg.build());
-                }
-                DynamicsProcessing.Mbc mbc = new DynamicsProcessing.Mbc(true, true, 1);
-                DynamicsProcessing.MbcBand band = mbc.getBand(0);
-                band.setEnabled(true);
-                band.setPreGain(AudioFxPolicy.STABLE_PRE_GAIN_DB);
-                band.setThreshold(AudioFxPolicy.STABLE_MBC_THRESHOLD_DB);
-                band.setRatio(AudioFxPolicy.STABLE_MBC_RATIO);
-                band.setKneeWidth(AudioFxPolicy.STABLE_MBC_KNEE_DB);
-                band.setAttackTime(AudioFxPolicy.STABLE_MBC_ATTACK_MS);
-                band.setReleaseTime(AudioFxPolicy.STABLE_MBC_RELEASE_MS);
-                band.setNoiseGateThreshold(-75f);
-                band.setExpanderRatio(1f);
-                band.setPostGain(0f);
-                mDynamics.setMbcAllChannelsTo(mbc);
+            for (int attempt = 0; attempt < 2; attempt++) {
+                try {
+                    if (mDynamics == null) {
+                        DynamicsProcessing.Config.Builder cfg = new DynamicsProcessing.Config.Builder(
+                                DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                                1,
+                                false, 0,
+                                true, 1,
+                                false, 0,
+                                true);
+                        mDynamics = new DynamicsProcessing(0, mSessionId, cfg.build());
+                    }
+                    DynamicsProcessing.Mbc mbc = new DynamicsProcessing.Mbc(true, true, 1);
+                    DynamicsProcessing.MbcBand band = mbc.getBand(0);
+                    band.setEnabled(true);
+                    band.setPreGain(AudioFxPolicy.STABLE_PRE_GAIN_DB);
+                    band.setThreshold(AudioFxPolicy.STABLE_MBC_THRESHOLD_DB);
+                    band.setRatio(AudioFxPolicy.STABLE_MBC_RATIO);
+                    band.setKneeWidth(AudioFxPolicy.STABLE_MBC_KNEE_DB);
+                    band.setAttackTime(AudioFxPolicy.STABLE_MBC_ATTACK_MS);
+                    band.setReleaseTime(AudioFxPolicy.STABLE_MBC_RELEASE_MS);
+                    band.setNoiseGateThreshold(-75f);
+                    band.setExpanderRatio(1f);
+                    band.setPostGain(0f);
+                    mDynamics.setMbcAllChannelsTo(mbc);
 
-                DynamicsProcessing.Limiter limiter = new DynamicsProcessing.Limiter(
-                        true, true, 0, 2f, 60f, 10f, AudioFxPolicy.STABLE_LIMITER_THRESHOLD_DB, 0f);
-                mDynamics.setLimiterAllChannelsTo(limiter);
-                mDynamics.setEnabled(true);
-                return;
-            } catch (Throwable t) {
-                Log.w(TAG, "DynamicsProcessing unavailable, falling back to LoudnessEnhancer: " + t.getMessage());
-                releaseStableLocked();
+                    DynamicsProcessing.Limiter limiter = new DynamicsProcessing.Limiter(
+                            true, true, 0, 2f, 60f, 10f, AudioFxPolicy.STABLE_LIMITER_THRESHOLD_DB, 0f);
+                    mDynamics.setLimiterAllChannelsTo(limiter);
+                    mDynamics.setEnabled(true);
+                    return;
+                } catch (Throwable t) {
+                    boolean hadExisting = mDynamics != null && attempt == 0;
+                    releaseStableLocked();
+                    if (!hadExisting) {
+                        Log.w(TAG, "DynamicsProcessing unavailable, falling back to LoudnessEnhancer: " + t.getMessage());
+                        break;
+                    }
+                }
             }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
@@ -152,23 +178,30 @@ public final class MobileAudioFxController implements ExoPlayerInitializer.Audio
             releaseEqualizerLocked();
             return;
         }
-        try {
-            if (mEqualizer == null) {
-                mEqualizer = new Equalizer(0, mSessionId);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                if (mEqualizer == null) {
+                    mEqualizer = new Equalizer(0, mSessionId);
+                }
+                short bandCount = mEqualizer.getNumberOfBands();
+                short[] range = mEqualizer.getBandLevelRange();
+                short minMb = (range != null && range.length >= 2) ? range[0] : (short) -1200;
+                short maxMb = (range != null && range.length >= 2) ? range[1] : (short) 1200;
+                short[] mapped = AudioFxPolicy.mapToDeviceBands(
+                        MobileAudioFxPrefs.getBandLevelsMb(mAppContext), bandCount, minMb, maxMb);
+                for (short i = 0; i < mapped.length; i++) {
+                    mEqualizer.setBandLevel(i, mapped[i]);
+                }
+                mEqualizer.setEnabled(true);
+                return;
+            } catch (Throwable t) {
+                boolean hadExisting = mEqualizer != null && attempt == 0;
+                releaseEqualizerLocked();
+                if (!hadExisting) {
+                    Log.w(TAG, "Equalizer unavailable on session " + mSessionId + ": " + t.getMessage());
+                    break;
+                }
             }
-            short bandCount = mEqualizer.getNumberOfBands();
-            short[] range = mEqualizer.getBandLevelRange();
-            short minMb = (range != null && range.length >= 2) ? range[0] : (short) -1200;
-            short maxMb = (range != null && range.length >= 2) ? range[1] : (short) 1200;
-            short[] mapped = AudioFxPolicy.mapToDeviceBands(
-                    MobileAudioFxPrefs.getBandLevelsMb(mAppContext), bandCount, minMb, maxMb);
-            for (short i = 0; i < mapped.length; i++) {
-                mEqualizer.setBandLevel(i, mapped[i]);
-            }
-            mEqualizer.setEnabled(true);
-        } catch (Throwable t) {
-            Log.w(TAG, "Equalizer unavailable on session " + mSessionId + ": " + t.getMessage());
-            releaseEqualizerLocked();
         }
     }
 

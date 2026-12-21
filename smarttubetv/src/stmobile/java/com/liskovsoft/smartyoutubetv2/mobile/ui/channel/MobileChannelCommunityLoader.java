@@ -11,6 +11,8 @@ import androidx.annotation.Nullable;
 import com.liskovsoft.sharedutils.okhttp.OkHttpManager;
 import com.liskovsoft.youtubeapi.common.helpers.PostDataHelper;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -27,6 +29,7 @@ import okhttp3.ResponseBody;
  */
 final class MobileChannelCommunityLoader {
     private static final String TAG = "ChannelPostsLoader";
+    private static final int MAX_RESPONSE_BYTES = 6 * 1024 * 1024;
     private static final String URL_BROWSE = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false";
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 
@@ -60,7 +63,7 @@ final class MobileChannelCommunityLoader {
                 try (Response resp = client.newCall(req).execute()) {
                     ResponseBody body = resp.body();
                     if (resp.isSuccessful() && body != null) {
-                        byte[] rawBytes = body.bytes();
+                        byte[] rawBytes = readBoundedBytes(body.byteStream(), MAX_RESPONSE_BYTES);
                         ChannelCommunityParser.ParsedPage page = ChannelCommunityParser.parseBytes(rawBytes);
                         sMain.post(() -> cb.onLoaded(page));
                         return;
@@ -72,6 +75,22 @@ final class MobileChannelCommunityLoader {
                 sMain.post(cb::onError);
             }
         });
+    }
+
+    private static byte[] readBoundedBytes(InputStream is, int maxBytes) throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream(16384);
+        byte[] buf = new byte[8192];
+        int total = 0;
+        int n;
+        while ((n = is.read(buf)) > 0) {
+            int keep = Math.min(n, maxBytes - total);
+            if (keep > 0) {
+                bos.write(buf, 0, keep);
+                total += keep;
+            }
+            if (total >= maxBytes) break;
+        }
+        return bos.toByteArray();
     }
 
     private static String escape(String s) {

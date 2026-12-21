@@ -33,22 +33,43 @@ public final class TranscriptParser {
         }
     }
 
-    private static final Pattern XML_TEXT_TAG = Pattern.compile(
-            "<text\\s+([^>]*)>(.*?)</text>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
-    private static final Pattern XML_P_TAG = Pattern.compile(
-            "<p\\s+([^>]*)>(.*?)</p>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
-    private static final Pattern ATTR_START = Pattern.compile("\\bstart\\s*=\\s*\"([^\"]+)\"");
-    private static final Pattern ATTR_DUR = Pattern.compile("\\bdur\\s*=\\s*\"([^\"]+)\"");
-    private static final Pattern ATTR_T = Pattern.compile("\\bt\\s*=\\s*\"(\\d+)\"");
-    private static final Pattern ATTR_D = Pattern.compile("\\bd\\s*=\\s*\"(\\d+)\"");
-    private static final Pattern ANY_TAG = Pattern.compile("<[^>]+>");
-    private static final Pattern VTT_TIME = Pattern.compile(
-            "(?:(\\d{1,2}):)?(\\d{2}):(\\d{2})[.,](\\d{3})\\s*-->\\s*(?:(\\d{1,2}):)?(\\d{2}):(\\d{2})[.,](\\d{3})");
-    private static final Pattern MULTI_SPACE = Pattern.compile("\\s+");
-    private static final Pattern NUMERIC_ENTITY = Pattern.compile("&#(\\d+);");
-    private static final Pattern HEX_ENTITY = Pattern.compile("&#x([0-9a-fA-F]+);");
+    /** Lazy regex holder so Android cold start never compiles 11 ICU regexes when Rust loads. */
+    private static final class FallbackPatterns {
+        static final Pattern XML_TEXT_TAG = Pattern.compile(
+                "<text\\s+([^>]*)>(.*?)</text>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+        static final Pattern XML_P_TAG = Pattern.compile(
+                "<p\\s+([^>]*)>(.*?)</p>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+        static final Pattern ATTR_START = Pattern.compile("\\bstart\\s*=\\s*\"([^\"]+)\"");
+        static final Pattern ATTR_DUR = Pattern.compile("\\bdur\\s*=\\s*\"([^\"]+)\"");
+        static final Pattern ATTR_T = Pattern.compile("\\bt\\s*=\\s*\"(\\d+)\"");
+        static final Pattern ATTR_D = Pattern.compile("\\bd\\s*=\\s*\"(\\d+)\"");
+        static final Pattern ANY_TAG = Pattern.compile("<[^>]+>");
+        static final Pattern VTT_TIME = Pattern.compile(
+                "(?:(\\d{1,2}):)?(\\d{2}):(\\d{2})[.,](\\d{3})\\s*-->\\s*(?:(\\d{1,2}):)?(\\d{2}):(\\d{2})[.,](\\d{3})");
+        static final Pattern MULTI_SPACE = Pattern.compile("\\s+");
+        static final Pattern NUMERIC_ENTITY = Pattern.compile("&#(\\d+);");
+        static final Pattern HEX_ENTITY = Pattern.compile("&#x([0-9a-fA-F]+);");
+    }
 
     private TranscriptParser() {}
+
+    /** Zero-UTF16-copy entry point: hands raw UTF-8 subtitle bytes straight to Rust on Android. */
+    @NonNull
+    public static List<Cue> parseBytes(@Nullable byte[] rawBytes) {
+        if (rawBytes == null || rawBytes.length == 0) {
+            return Collections.emptyList();
+        }
+        if (TubeTubeRustBridge.isNativeLoaded()) {
+            byte[] flat = TubeTubeRustBridge.parseTranscriptFlat(rawBytes);
+            if (flat != null && flat.length >= 9) {
+                List<Cue> nativeCues = decodeTttrFlat(flat);
+                if (nativeCues != null) {
+                    return nativeCues;
+                }
+            }
+        }
+        return parseJava(new String(rawBytes, UTF_8));
+    }
 
     @NonNull
     public static List<Cue> parse(@Nullable String raw) {
@@ -64,8 +85,16 @@ public final class TranscriptParser {
                 }
             }
         }
+        return parseJava(raw);
+    }
+
+    @NonNull
+    private static List<Cue> parseJava(@NonNull String raw) {
         String trimmed = raw.trim();
-        if (trimmed.startsWith("WEBVTT") || VTT_TIME.matcher(trimmed).find()) {
+        if (trimmed.isEmpty()) {
+            return Collections.emptyList();
+        }
+        if (trimmed.startsWith("WEBVTT") || FallbackPatterns.VTT_TIME.matcher(trimmed).find()) {
             return parseVttOrSrt(trimmed);
         }
         if (trimmed.contains("<p ") && trimmed.contains("t=\"")) {
@@ -134,8 +163,24 @@ public final class TranscriptParser {
                 | ((b[o + 7] & 0xFFL) << 56);
     }
 
+    /** Pre-packs cue texts ONCE so live keystroke filtering crosses JNI with zero repacking. */
     @NonNull
-    public static List<Cue> filterByQuery(@Nullable List<Cue> cues, @Nullable String query) {
+    public static byte[] packCuesForSearch(@Nullable List<Cue> cues) {
+        if (cues == null || cues.isEmpty()) {
+            return new byte[0];
+        }
+        List<String> texts = new ArrayList<>(cues.size());
+        for (Cue cue : cues) {
+            texts.add(cue.text);
+        }
+        return TubeTubeRustBridge.packTextsForBatch(texts);
+    }
+
+    /** Filters cues using a pre-packed UTF-8 buffer built by {@link #packCuesForSearch(List)}. */
+    @NonNull
+    public static List<Cue> filterPrepacked(@Nullable List<Cue> cues,
+                                            @Nullable byte[] prepacked,
+                                            @Nullable String query) {
         if (cues == null || cues.isEmpty()) {
             return Collections.emptyList();
         }
@@ -143,13 +188,8 @@ public final class TranscriptParser {
         if (trimmed.isEmpty()) {
             return new ArrayList<>(cues);
         }
-        // Uses TubeTube's SWAR/NEON Rust Vietnamese diacritic-folded search (with identical Java fallback)
-        List<String> texts = new ArrayList<>(cues.size());
-        for (Cue cue : cues) {
-            texts.add(cue.text);
-        }
-        int[] indices = TubeTubeRustBridge.filterFoldedIndices(
-                TubeTubeRustBridge.packTextsForBatch(texts), trimmed);
+        byte[] buf = (prepacked != null && prepacked.length >= 4) ? prepacked : packCuesForSearch(cues);
+        int[] indices = TubeTubeRustBridge.filterFoldedIndices(buf, trimmed);
         List<Cue> out = new ArrayList<>(indices.length);
         for (int idx : indices) {
             if (idx >= 0 && idx < cues.size()) {
@@ -157,6 +197,11 @@ public final class TranscriptParser {
             }
         }
         return out;
+    }
+
+    @NonNull
+    public static List<Cue> filterByQuery(@Nullable List<Cue> cues, @Nullable String query) {
+        return filterPrepacked(cues, null, query);
     }
 
     /** Binary search returning the index of the cue active at {@code positionMs}, or -1 if none. */
@@ -191,13 +236,13 @@ public final class TranscriptParser {
 
     private static List<Cue> parseXmlText(String xml) {
         List<Cue> out = new ArrayList<>();
-        Matcher m = XML_TEXT_TAG.matcher(xml);
+        Matcher m = FallbackPatterns.XML_TEXT_TAG.matcher(xml);
         while (m.find()) {
             String attrs = m.group(1);
             String body = cleanCueText(m.group(2));
             if (body.isEmpty()) continue;
-            long startMs = Math.round(parseDoubleAttr(ATTR_START, attrs) * 1000.0);
-            long durMs = Math.round(parseDoubleAttr(ATTR_DUR, attrs) * 1000.0);
+            long startMs = Math.round(parseDoubleAttr(FallbackPatterns.ATTR_START, attrs) * 1000.0);
+            long durMs = Math.round(parseDoubleAttr(FallbackPatterns.ATTR_DUR, attrs) * 1000.0);
             out.add(new Cue(startMs, durMs, body));
         }
         return out;
@@ -205,13 +250,13 @@ public final class TranscriptParser {
 
     private static List<Cue> parseXmlP(String xml) {
         List<Cue> out = new ArrayList<>();
-        Matcher m = XML_P_TAG.matcher(xml);
+        Matcher m = FallbackPatterns.XML_P_TAG.matcher(xml);
         while (m.find()) {
             String attrs = m.group(1);
             String body = cleanCueText(m.group(2));
             if (body.isEmpty()) continue;
-            long startMs = parseLongAttr(ATTR_T, attrs);
-            long durMs = parseLongAttr(ATTR_D, attrs);
+            long startMs = parseLongAttr(FallbackPatterns.ATTR_T, attrs);
+            long durMs = parseLongAttr(FallbackPatterns.ATTR_D, attrs);
             out.add(new Cue(startMs, durMs, body));
         }
         return out;
@@ -222,7 +267,7 @@ public final class TranscriptParser {
         String[] lines = text.replace("\r\n", "\n").replace('\r', '\n').split("\n");
         int i = 0;
         while (i < lines.length) {
-            Matcher tm = VTT_TIME.matcher(lines[i]);
+            Matcher tm = FallbackPatterns.VTT_TIME.matcher(lines[i]);
             if (tm.find()) {
                 long startMs = toMillis(tm.group(1), tm.group(2), tm.group(3), tm.group(4));
                 long endMs = toMillis(tm.group(5), tm.group(6), tm.group(7), tm.group(8));
@@ -337,10 +382,10 @@ public final class TranscriptParser {
 
     static String cleanCueText(@Nullable String raw) {
         if (raw == null) return "";
-        String s = ANY_TAG.matcher(raw).replaceAll(" ");
+        String s = FallbackPatterns.ANY_TAG.matcher(raw).replaceAll(" ");
         // Decode twice to handle YouTube's occasional double-escaped &amp;#39;
         s = decodeHtmlEntities(decodeHtmlEntities(s));
-        s = MULTI_SPACE.matcher(s).replaceAll(" ").trim();
+        s = FallbackPatterns.MULTI_SPACE.matcher(s).replaceAll(" ").trim();
         return s;
     }
 
@@ -355,7 +400,7 @@ public final class TranscriptParser {
                 .replace("&nbsp;", " ");
         if (s.contains("&#")) {
             StringBuffer sb = new StringBuffer();
-            Matcher dm = NUMERIC_ENTITY.matcher(s);
+            Matcher dm = FallbackPatterns.NUMERIC_ENTITY.matcher(s);
             while (dm.find()) {
                 try {
                     dm.appendReplacement(sb, Matcher.quoteReplacement(
@@ -366,7 +411,7 @@ public final class TranscriptParser {
             s = sb.toString();
 
             StringBuffer hb = new StringBuffer();
-            Matcher hm = HEX_ENTITY.matcher(s);
+            Matcher hm = FallbackPatterns.HEX_ENTITY.matcher(s);
             while (hm.find()) {
                 try {
                     hm.appendReplacement(hb, Matcher.quoteReplacement(

@@ -12,6 +12,8 @@ use crate::json_scan::Scanner;
 
 pub const TTTR_MAGIC: &[u8; 4] = b"TTTR";
 pub const TTTR_VERSION: u8 = 1;
+pub const MAX_TRANSCRIPT_CUES: usize = 25_000;
+const MAX_TRANSCRIPT_INPUT_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cue {
@@ -24,7 +26,8 @@ pub struct Cue {
 /// `[4B "TTTR"][1B version=1][u32 count][i64 start_ms, i64 dur_ms, u32 text_len, utf8]*`
 pub fn parse_transcript_flat(raw: &[u8]) -> Vec<u8> {
     let cues = parse_transcript(raw);
-    let mut out = Vec::with_capacity(9 + cues.len() * 48);
+    let cap = 9usize.saturating_add(cues.len().min(MAX_TRANSCRIPT_CUES).saturating_mul(48));
+    let mut out = Vec::with_capacity(cap);
     out.extend_from_slice(TTTR_MAGIC);
     out.push(TTTR_VERSION);
     out.extend_from_slice(&(cues.len() as u32).to_le_bytes());
@@ -40,7 +43,12 @@ pub fn parse_transcript_flat(raw: &[u8]) -> Vec<u8> {
 
 /// Parses raw UTF-8 subtitle bytes (VTT/SRT, XML srv3, XML srv1, JSON3) into cues.
 pub fn parse_transcript(raw: &[u8]) -> Vec<Cue> {
-    let text_cow = String::from_utf8_lossy(raw);
+    let capped = if raw.len() > MAX_TRANSCRIPT_INPUT_BYTES {
+        &raw[..MAX_TRANSCRIPT_INPUT_BYTES]
+    } else {
+        raw
+    };
+    let text_cow = String::from_utf8_lossy(capped);
     let trimmed = text_cow.trim().trim_start_matches('\u{FEFF}').trim();
     if trimmed.is_empty() {
         return Vec::new();
@@ -169,9 +177,12 @@ fn parse_vtt_or_srt(text: &str) -> Vec<Cue> {
             if !cleaned.is_empty() {
                 out.push(Cue {
                     start_ms: start_ms.max(0),
-                    duration_ms: (end_ms - start_ms).max(0),
+                    duration_ms: end_ms.saturating_sub(start_ms).max(0),
                     text: cleaned,
                 });
+                if out.len() >= MAX_TRANSCRIPT_CUES {
+                    break;
+                }
             }
         } else {
             i += 1;
@@ -210,7 +221,14 @@ fn parse_vtt_timestamp(s: &str) -> Option<i64> {
         Some(p3_str) => (p1, p2, p3_str.parse::<i64>().ok()?),
         None => (0, p1, p2),
     };
-    Some(((h * 3600) + (m * 60) + sec) * 1000 + ms)
+    if h < 0 || m < 0 || sec < 0 || h > 9_999 {
+        return None;
+    }
+    let total_secs = h
+        .checked_mul(3600)?
+        .checked_add(m.checked_mul(60)?)?
+        .checked_add(sec)?;
+    total_secs.checked_mul(1000)?.checked_add(ms)
 }
 
 fn parse_xml_text(xml: &str) -> Vec<Cue> {
@@ -269,10 +287,12 @@ fn parse_xml_tag_cues(xml: &str, open_prefix: &str, close_tag: &str, is_srv3: bo
         } else {
             let s = extract_xml_attr(attrs, "start")
                 .and_then(|v| v.parse::<f64>().ok())
+                .filter(|v| v.is_finite() && *v >= 0.0 && *v <= 3.6e7)
                 .map(|v| (v * 1000.0).round() as i64)
                 .unwrap_or(0);
             let d = extract_xml_attr(attrs, "dur")
                 .and_then(|v| v.parse::<f64>().ok())
+                .filter(|v| v.is_finite() && *v >= 0.0 && *v <= 3.6e7)
                 .map(|v| (v * 1000.0).round() as i64)
                 .unwrap_or(0);
             (s.max(0), d.max(0))
@@ -282,6 +302,9 @@ fn parse_xml_tag_cues(xml: &str, open_prefix: &str, close_tag: &str, is_srv3: bo
             duration_ms: dur_ms,
             text: body,
         });
+        if out.len() >= MAX_TRANSCRIPT_CUES {
+            break;
+        }
     }
     out
 }
@@ -371,6 +394,9 @@ fn parse_json3(json: &[u8]) -> Vec<Cue> {
                 if sc.peek() == Some(b'{') {
                     if let Some(cue) = parse_json3_event(&mut sc) {
                         out.push(cue);
+                        if out.len() >= MAX_TRANSCRIPT_CUES {
+                            break;
+                        }
                     }
                 } else if sc.skip_value().is_none() {
                     break;
@@ -637,5 +663,49 @@ mod tests {
         assert_eq!(filter_folded_indices(&packed, "nhac dem").unwrap(), vec![0]);
         assert_eq!(filter_folded_indices(&packed, "lap trinh rust").unwrap(), vec![2]);
         assert_eq!(filter_folded_indices(&packed, "").unwrap(), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn soak_transcript_malformed_and_huge_timestamps_never_panic_or_overflow() {
+        // Huge/overflowing VTT timestamp, NaN/Inf XML attrs, truncated UTF-8, unclosed tags
+        let bad_vtt = "WEBVTT\n\n999999999999999999:00:00.000 --> 999999999999999999:00:05.000\nOverflow\n\n-1:00.000 --> 00:01.000\nNeg\n\n00:00:01.000 --> 00:00:02.500\nValid\n";
+        let cues = parse_transcript(bad_vtt.as_bytes());
+        assert_eq!(cues.len(), 1);
+        assert_eq!(cues[0].text, "Valid");
+
+        let bad_xml = r#"<transcript><text start="NaN" dur="Infinity">Safe cue</text><text start="1.0" dur="2.0"><unclosed"#;
+        let xml_cues = parse_transcript(bad_xml.as_bytes());
+        assert_eq!(xml_cues.len(), 1);
+        assert_eq!(xml_cues[0].start_ms, 0);
+
+        let bad_utf8: &[u8] = &[0xFF, 0xFE, b'<', b't', b'e', b'x', b't', b'>', 0x80, 0x81];
+        let _ = parse_transcript_flat(bad_utf8);
+
+        // 3-hour lecture soak: 3,000 cues + 100 repeated Vietnamese folded searches
+        let mut long_vtt = String::with_capacity(200_000);
+        long_vtt.push_str("WEBVTT\n\n");
+        for i in 0..3_000usize {
+            let s = i * 3;
+            let h = s / 3600;
+            let m = (s % 3600) / 60;
+            let sec = s % 60;
+            long_vtt.push_str(&format!(
+                "{:02}:{:02}:{:02}.000 --> {:02}:{:02}:{:02}.500\nBài giảng số {} về tối ưu hóa hiệu năng Rust\n\n",
+                h, m, sec, h, m, sec, i
+            ));
+        }
+        let long_cues = parse_transcript(long_vtt.as_bytes());
+        assert_eq!(long_cues.len(), 3_000);
+        let mut packed = Vec::new();
+        packed.extend_from_slice(&(long_cues.len() as u32).to_le_bytes());
+        for c in &long_cues {
+            let b = c.text.as_bytes();
+            packed.extend_from_slice(&(b.len() as u32).to_le_bytes());
+            packed.extend_from_slice(b);
+        }
+        for _ in 0..100 {
+            let hits = filter_folded_indices(&packed, "toi uu rust 2999").unwrap();
+            assert_eq!(hits, vec![2999]);
+        }
     }
 }

@@ -1,7 +1,10 @@
 package com.liskovsoft.smartyoutubetv2.mobile.ui.playback;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -38,7 +41,23 @@ import java.util.List;
 public final class MobileQueueSheet {
     private MobileQueueSheet() {}
 
+    private static boolean isContextAlive(Context context) {
+        Context c = context;
+        while (c instanceof ContextWrapper) {
+            if (c instanceof Activity) {
+                Activity a = (Activity) c;
+                if (a.isFinishing()) return false;
+                return Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR1 || !a.isDestroyed();
+            }
+            c = ((ContextWrapper) c).getBaseContext();
+        }
+        return c != null;
+    }
+
     public static void show(@NonNull Context context) {
+        if (!isContextAlive(context)) {
+            return;
+        }
         final Playlist playlist = Playlist.instance();
         final List<Video> items = new ArrayList<>(playlist.getAll());
         final float d = context.getResources().getDisplayMetrics().density;
@@ -192,7 +211,7 @@ public final class MobileQueueSheet {
             h.title.setTextColor(active ? 0xFF38BDF8 : 0xFFE8EEF5);
             h.author.setText(v.getAuthor() != null ? v.getAuthor() : "");
             h.itemView.setBackgroundColor(active ? 0x2238BDF8 : 0x00000000);
-            if (!TextUtils.isEmpty(v.getCardImageUrl())) {
+            if (!TextUtils.isEmpty(v.getCardImageUrl()) && isContextAlive(h.thumb.getContext())) {
                 Glide.with(h.thumb.getContext())
                         .load(v.getCardImageUrl())
                         .format(DecodeFormat.PREFER_RGB_565)
@@ -203,6 +222,16 @@ public final class MobileQueueSheet {
                 h.thumb.setImageDrawable(null);
             }
             h.itemView.setOnClickListener(view -> mPick.onPick(v));
+        }
+
+        @Override
+        public void onViewRecycled(@NonNull Holder h) {
+            super.onViewRecycled(h);
+            if (isContextAlive(h.thumb.getContext())) {
+                Glide.with(h.thumb.getContext()).clear(h.thumb);
+            } else {
+                h.thumb.setImageDrawable(null);
+            }
         }
 
         static final class Holder extends RecyclerView.ViewHolder {

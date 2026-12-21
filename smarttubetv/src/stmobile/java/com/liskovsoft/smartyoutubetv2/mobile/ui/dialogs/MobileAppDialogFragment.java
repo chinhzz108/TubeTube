@@ -197,6 +197,24 @@ public class MobileAppDialogFragment extends Fragment implements AppDialogView {
             mList.removeOnScrollListener(mPaginationListener);
             mList.setAdapter(null);
         }
+        mTitleView = null;
+        mList = null;
+        mStatusView = null;
+        mRootFrame = null;
+        mContent = null;
+        mHandle = null;
+        mHeader = null;
+        mOptionsContainer = null;
+        mComposerBar = null;
+        mCommentSortBar = null;
+        mCommentSortTop = null;
+        mCommentSortNewest = null;
+        mReplyBanner = null;
+        mReplyTargetText = null;
+        mComposerAvatar = null;
+        mComposerInput = null;
+        mComposerSend = null;
+        mComposerProgress = null;
     }
 
     private void detachSheetDragHelpers() {
@@ -228,8 +246,11 @@ public class MobileAppDialogFragment extends Fragment implements AppDialogView {
         }
 
         if (mCommentsReceiver != null) {
-            mCommentsReceiver.onFinish(new CommentsBackup(
-                    mCommentsAdapter != null ? mCommentsAdapter.getComments() : null, mCurrentGroup));
+            // Only hand Top-sorted comments into CommentsBackup; Newest uses a different continuation token.
+            if (mCommentSortMode == CommentSortPolicy.SORT_TOP) {
+                mCommentsReceiver.onFinish(new CommentsBackup(
+                        mCommentsAdapter != null ? mCommentsAdapter.getComments() : null, mCurrentGroup));
+            }
             mCommentsReceiver.setCallback(null);
             mCommentsReceiver = null;
         }
@@ -335,8 +356,11 @@ public class MobileAppDialogFragment extends Fragment implements AppDialogView {
             mInlineReceiver = null;
         }
         if (mCommentsReceiver != null) {
-            mCommentsReceiver.onFinish(new CommentsBackup(
-                    mCommentsAdapter != null ? mCommentsAdapter.getComments() : null, mCurrentGroup));
+            // Only hand Top-sorted comments into CommentsBackup; Newest uses a different continuation token.
+            if (mCommentSortMode == CommentSortPolicy.SORT_TOP) {
+                mCommentsReceiver.onFinish(new CommentsBackup(
+                        mCommentsAdapter != null ? mCommentsAdapter.getComments() : null, mCurrentGroup));
+            }
             mCommentsReceiver.setCallback(null);
             mCommentsReceiver = null;
         }
@@ -905,6 +929,9 @@ public class MobileAppDialogFragment extends Fragment implements AppDialogView {
 
             @Override
             public void onBackup(Backup backup) {
+                if (mCommentSortMode != CommentSortPolicy.SORT_TOP) {
+                    return;
+                }
                 if (backup instanceof CommentsBackup) {
                     CommentsBackup b = (CommentsBackup) backup;
                     mCommentsAdapter.setComments(b.items);

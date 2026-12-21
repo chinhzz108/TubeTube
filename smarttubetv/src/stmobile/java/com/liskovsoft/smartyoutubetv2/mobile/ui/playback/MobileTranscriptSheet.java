@@ -1,7 +1,10 @@
 package com.liskovsoft.smartyoutubetv2.mobile.ui.playback;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
@@ -37,6 +40,8 @@ import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineDialogs;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -54,6 +59,8 @@ import okhttp3.ResponseBody;
  * switch caption languages, and 1-tap jumps ExoPlayer directly to any line's timestamp.
  */
 public final class MobileTranscriptSheet {
+    private static final int MAX_CAPTION_BYTES = 4 * 1024 * 1024;
+    private static final long SEARCH_DEBOUNCE_MS = 90L;
     private static final ExecutorService sIo = Executors.newSingleThreadExecutor();
     private static final Handler sMain = new Handler(Looper.getMainLooper());
 
@@ -63,8 +70,21 @@ public final class MobileTranscriptSheet {
 
     private MobileTranscriptSheet() {}
 
+    private static boolean isContextAlive(@Nullable Context context) {
+        Context c = context;
+        while (c instanceof ContextWrapper) {
+            if (c instanceof Activity) {
+                Activity a = (Activity) c;
+                if (a.isFinishing()) return false;
+                return Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR1 || !a.isDestroyed();
+            }
+            c = ((ContextWrapper) c).getBaseContext();
+        }
+        return c != null;
+    }
+
     public static void show(Context context, @Nullable Video video, long currentPosMs, OnSeek onSeek) {
-        if (context == null || video == null || TextUtils.isEmpty(video.videoId)) {
+        if (!isContextAlive(context) || video == null || TextUtils.isEmpty(video.videoId)) {
             return;
         }
         final float d = context.getResources().getDisplayMetrics().density;
@@ -129,8 +149,10 @@ public final class MobileTranscriptSheet {
         root.addView(rv);
 
         final List<TranscriptParser.Cue> allCues = new ArrayList<>();
+        final byte[][] packedCues = new byte[1][];
         final List<MediaSubtitle> tracks = new ArrayList<>();
         final int[] selectedTrackIdx = { 0 };
+        final int[] loadGen = { 0 };
         final boolean[] dismissed = { false };
 
         CueAdapter adapter = new CueAdapter(cue -> {
@@ -146,17 +168,10 @@ public final class MobileTranscriptSheet {
         });
         rv.setAdapter(adapter);
 
-        AlertDialog dialog = OfflineDialogs.builder(context)
-                .setTitle(R.string.mobile_transcript_title)
-                .setView(root)
-                .setPositiveButton(android.R.string.ok, null)
-                .create();
-        dialog.setOnDismissListener(d1 -> dismissed[0] = true);
-        dialog.show();
-
         Runnable applyFilter = () -> {
+            if (dismissed[0] || !isContextAlive(context)) return;
             String q = searchInput.getText() != null ? searchInput.getText().toString() : "";
-            List<TranscriptParser.Cue> filtered = TranscriptParser.filterByQuery(allCues, q);
+            List<TranscriptParser.Cue> filtered = TranscriptParser.filterPrepacked(allCues, packedCues[0], q);
             int activeIdx = q.trim().isEmpty() ? TranscriptParser.findActiveIndex(filtered, currentPosMs) : -1;
             adapter.submit(filtered, q.trim(), activeIdx);
             if (filtered.isEmpty() && !allCues.isEmpty()) {
@@ -172,15 +187,32 @@ public final class MobileTranscriptSheet {
             }
         };
 
+        AlertDialog dialog = OfflineDialogs.builder(context)
+                .setTitle(R.string.mobile_transcript_title)
+                .setView(root)
+                .setPositiveButton(android.R.string.ok, null)
+                .create();
+        dialog.setOnDismissListener(d1 -> {
+            dismissed[0] = true;
+            loadGen[0]++;
+            sMain.removeCallbacks(applyFilter);
+        });
+        dialog.show();
+
         searchInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable s) { applyFilter.run(); }
+            @Override public void afterTextChanged(Editable s) {
+                sMain.removeCallbacks(applyFilter);
+                sMain.postDelayed(applyFilter, SEARCH_DEBOUNCE_MS);
+            }
         });
 
         final Runnable[] loadTrackRef = new Runnable[1];
         loadTrackRef[0] = () -> {
+            if (dismissed[0] || !isContextAlive(context)) return;
             if (selectedTrackIdx[0] < 0 || selectedTrackIdx[0] >= tracks.size()) return;
+            final int gen = ++loadGen[0];
             MediaSubtitle track = tracks.get(selectedTrackIdx[0]);
             progress.setVisibility(View.VISIBLE);
             status.setText(R.string.mobile_transcript_loading);
@@ -194,11 +226,13 @@ public final class MobileTranscriptSheet {
             final String baseUrl = track.getBaseUrl();
             sIo.execute(() -> {
                 List<TranscriptParser.Cue> parsed = fetchAndParseTrack(baseUrl);
+                byte[] packed = TranscriptParser.packCuesForSearch(parsed);
                 sMain.post(() -> {
-                    if (dismissed[0]) return;
+                    if (dismissed[0] || gen != loadGen[0] || !isContextAlive(context)) return;
                     progress.setVisibility(View.GONE);
                     allCues.clear();
                     allCues.addAll(parsed);
+                    packedCues[0] = packed;
                     if (allCues.isEmpty()) {
                         status.setText(R.string.mobile_transcript_empty);
                         status.setVisibility(View.VISIBLE);
@@ -211,7 +245,7 @@ public final class MobileTranscriptSheet {
         };
 
         langPill.setOnClickListener(v -> {
-            if (tracks.size() <= 1) return;
+            if (tracks.size() <= 1 || !isContextAlive(context)) return;
             CharSequence[] labels = new CharSequence[tracks.size()];
             for (int i = 0; i < tracks.size(); i++) {
                 MediaSubtitle t = tracks.get(i);
@@ -230,6 +264,7 @@ public final class MobileTranscriptSheet {
 
         final String videoId = video.videoId;
         final String deviceLang = Locale.getDefault().getLanguage();
+        final int initGen = loadGen[0];
         sIo.execute(() -> {
             List<MediaSubtitle> found = new ArrayList<>();
             try {
@@ -246,7 +281,7 @@ public final class MobileTranscriptSheet {
 
             int bestIdx = chooseBestTrackIndex(found, deviceLang);
             sMain.post(() -> {
-                if (dismissed[0]) return;
+                if (dismissed[0] || initGen != loadGen[0] || !isContextAlive(context)) return;
                 if (found.isEmpty()) {
                     progress.setVisibility(View.GONE);
                     status.setText(R.string.mobile_transcript_empty);
@@ -288,11 +323,72 @@ public final class MobileTranscriptSheet {
             try (Response resp = client.newCall(req).execute()) {
                 ResponseBody body = resp.body();
                 if (resp.isSuccessful() && body != null) {
-                    return TranscriptParser.parse(body.string());
+                    byte[] raw = readBoundedBytes(body.byteStream(), MAX_CAPTION_BYTES);
+                    return TranscriptParser.parseBytes(raw);
                 }
             }
         } catch (Throwable ignored) {}
         return new ArrayList<>();
+    }
+
+    private static byte[] readBoundedBytes(InputStream is, int maxBytes) throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream(8192);
+        byte[] buf = new byte[8192];
+        int total = 0;
+        int n;
+        while ((n = is.read(buf)) > 0) {
+            int keep = Math.min(n, maxBytes - total);
+            if (keep > 0) {
+                bos.write(buf, 0, keep);
+                total += keep;
+            }
+            if (total >= maxBytes) break;
+        }
+        return bos.toByteArray();
+    }
+
+    /**
+     * Safe case-insensitive highlight range finder that cannot crash or hang even when
+     * {@code String.toLowerCase()} changes string length (e.g. Turkish U+0130 'İ' -> "i\u0307").
+     * Returns flat {@code [start0, end0, start1, end1, ...]} ranges clamped strictly inside {@code text}.
+     */
+    static int[] computeHighlightRanges(@NonNull String text, @NonNull String queryLower) {
+        if (text.isEmpty() || queryLower.isEmpty()) {
+            return new int[0];
+        }
+        String lower = text.toLowerCase(Locale.ROOT);
+        int textLen = text.length();
+        int qLen = queryLower.length();
+        // If case-folding changed length, fall back to safe char-by-char regionMatches (zero index drift).
+        if (lower.length() != textLen) {
+            List<Integer> ranges = new ArrayList<>();
+            int from = 0;
+            while (from + qLen <= textLen) {
+                if (text.regionMatches(true, from, queryLower, 0, qLen)) {
+                    ranges.add(from);
+                    ranges.add(from + qLen);
+                    from += qLen;
+                } else {
+                    from++;
+                }
+            }
+            int[] out = new int[ranges.size()];
+            for (int i = 0; i < out.length; i++) out[i] = ranges.get(i);
+            return out;
+        }
+        List<Integer> ranges = new ArrayList<>();
+        int from = 0;
+        int hit;
+        while (from < textLen && (hit = lower.indexOf(queryLower, from)) >= 0) {
+            int end = Math.min(textLen, hit + qLen);
+            if (end <= hit) break;
+            ranges.add(hit);
+            ranges.add(end);
+            from = end;
+        }
+        int[] out = new int[ranges.size()];
+        for (int i = 0; i < out.length; i++) out[i] = ranges.get(i);
+        return out;
     }
 
     private static final class CueAdapter extends RecyclerView.Adapter<CueAdapter.Holder> {
@@ -351,17 +447,17 @@ public final class MobileTranscriptSheet {
             TranscriptParser.Cue cue = mItems.get(position);
             h.time.setText(TranscriptParser.formatTime(cue.startMs));
             if (!mQuery.isEmpty()) {
-                SpannableString ss = new SpannableString(cue.text);
-                String lower = cue.text.toLowerCase(Locale.ROOT);
-                int from = 0;
-                int hit;
-                while ((hit = lower.indexOf(mQuery, from)) >= 0) {
-                    int end = Math.min(ss.length(), hit + mQuery.length());
-                    ss.setSpan(new ForegroundColorSpan(0xFF38BDF8), hit, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    ss.setSpan(new StyleSpan(Typeface.BOLD), hit, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    from = end;
+                int[] ranges = computeHighlightRanges(cue.text, mQuery);
+                if (ranges.length >= 2) {
+                    SpannableString ss = new SpannableString(cue.text);
+                    for (int i = 0; i + 1 < ranges.length; i += 2) {
+                        ss.setSpan(new ForegroundColorSpan(0xFF38BDF8), ranges[i], ranges[i + 1], Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        ss.setSpan(new StyleSpan(Typeface.BOLD), ranges[i], ranges[i + 1], Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                    h.text.setText(ss);
+                } else {
+                    h.text.setText(cue.text);
                 }
-                h.text.setText(ss);
             } else {
                 h.text.setText(cue.text);
             }

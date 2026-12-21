@@ -75,6 +75,9 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
     private ViewPager2 mPager;
     private TabLayout mTabs;
     private TabLayoutMediator mTabsMediator;
+    private RecyclerView.AdapterDataObserver mTabDataObserver;
+    private AppBarLayout.OnOffsetChangedListener mAppBarOffsetListener;
+    private ViewPager2.OnPageChangeCallback mPageChangeCallback;
     private SwipeRefreshLayout mSwipeRefresh;
     private ProgressBar mProgressBar;
     private TextView mTitleView;
@@ -175,7 +178,7 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
         mTabsMediator = new TabLayoutMediator(mTabs, mPager,
                 (tab, position) -> tab.setText(mTabsAdapter.getTitle(position)));
         mTabsMediator.attach();
-        mTabsAdapter.registerAdapterDataObserver(new RecyclerView.AdapterDataObserver() {
+        mTabDataObserver = new RecyclerView.AdapterDataObserver() {
             @Override
             public void onChanged() {
                 updateTabStripVisibility();
@@ -190,14 +193,16 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
             public void onItemRangeRemoved(int positionStart, int itemCount) {
                 updateTabStripVisibility();
             }
-        });
+        };
+        mTabsAdapter.registerAdapterDataObserver(mTabDataObserver);
 
         if (mAppBar != null) {
-            mAppBar.addOnOffsetChangedListener((bar, verticalOffset) -> {
+            mAppBarOffsetListener = (bar, verticalOffset) -> {
                 mAppBarOffset = verticalOffset;
                 updateHeaderCollapseVisuals(bar, verticalOffset);
                 updateSwipeRefreshEnabled();
-            });
+            };
+            mAppBar.addOnOffsetChangedListener(mAppBarOffsetListener);
         }
 
         mSwipeRefresh.setColorSchemeResources(R.color.brand_accent);
@@ -207,7 +212,7 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
                 mAppBarOffset != 0 || currentPageCanScrollUp());
         // Disable refresh while the pager is dragging/settling or AppBar is collapsed so horizontal
         // tab swipes and upward header re-expansion stay smooth.
-        mPager.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback() {
+        mPageChangeCallback = new ViewPager2.OnPageChangeCallback() {
             @Override
             public void onPageScrollStateChanged(int state) {
                 mPagerScrollState = state;
@@ -219,7 +224,8 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
                 updateSortChipsVisibility();
                 maybeFetchSelectedTab(position);
             }
-        });
+        };
+        mPager.registerOnPageChangeCallback(mPageChangeCallback);
         mSwipeRefresh.setOnRefreshListener(() -> {
             // ChannelPresenter has no public refresh(); openChannel(id) is the reload path
             // (clears the view and re-fetches the channel rows).
@@ -528,11 +534,41 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
             mTabsMediator.detach();
             mTabsMediator = null;
         }
+        if (mTabsAdapter != null && mTabDataObserver != null) {
+            try {
+                mTabsAdapter.unregisterAdapterDataObserver(mTabDataObserver);
+            } catch (IllegalStateException ignored) {}
+            mTabDataObserver = null;
+        }
+        if (mAppBar != null && mAppBarOffsetListener != null) {
+            mAppBar.removeOnOffsetChangedListener(mAppBarOffsetListener);
+            mAppBarOffsetListener = null;
+        }
         if (mPager != null) {
+            if (mPageChangeCallback != null) {
+                mPager.unregisterOnPageChangeCallback(mPageChangeCallback);
+                mPageChangeCallback = null;
+            }
             mPager.setAdapter(null);
         }
         disposeTabFetchActions();
         RxHelper.disposeActions(mSubscribeAction, mHeaderAction, mSortOptionsAction, mSortAction);
+        mPager = null;
+        mTabs = null;
+        mSwipeRefresh = null;
+        mProgressBar = null;
+        mTitleView = null;
+        mSubscribeButton = null;
+        mBellButton = null;
+        mAppBar = null;
+        mHeaderView = null;
+        mAvatarView = null;
+        mHeaderNameView = null;
+        mSubsHeaderView = null;
+        mSearchBar = null;
+        mSearchInput = null;
+        mSortScroll = null;
+        mSortChips = null;
     }
 
     @Override
@@ -1193,19 +1229,25 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
                         if (which == 0) {
                             ContentService cs = YouTubeServiceManager.instance().getContentService();
                             if (cs == null || getActivity() == null) return;
-                            MessageHelpers.showMessage(getContext(), getString(R.string.mobile_offline_playlist_fetching));
+                            final Context appCtx = getActivity().getApplicationContext();
+                            MessageHelpers.showMessage(appCtx, getString(R.string.mobile_offline_playlist_fetching));
                             RxHelper.execute(
                                     cs.getGroupObserve(video.mediaItem != null
                                             ? video.mediaItem : SimpleMediaItem.from(video)),
                                     mg -> {
-                                        if (!isAdded() || mg == null || getActivity() == null) return;
+                                        android.app.Activity act = getActivity();
+                                        if (!isAdded() || mg == null || act == null || act.isFinishing()
+                                                || (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.JELLY_BEAN_MR1
+                                                        && act.isDestroyed())) {
+                                            return;
+                                        }
                                         VideoGroup vg = VideoGroup.from(mg);
-                                        OfflineDownloads.savePlaylistWithNotice(getActivity(),
+                                        OfflineDownloads.savePlaylistWithNotice(act,
                                                 vg != null ? vg.getVideos() : null, video.getTitle());
                                     },
                                     err -> {
                                         if (isAdded()) {
-                                            MessageHelpers.showMessage(getContext(), getString(R.string.mobile_offline_playlist_empty));
+                                            MessageHelpers.showMessage(appCtx, appCtx.getString(R.string.mobile_offline_playlist_empty));
                                         }
                                     });
                         } else if (mPresenter != null) {

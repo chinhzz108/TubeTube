@@ -121,11 +121,14 @@ final class ModernPlayerChrome {
     private final View mUnlockPill;
     private boolean mScreenLocked;
     private final Runnable mHideUnlockPill = this::hideUnlockPill;
+    private final Runnable mRefreshQualityBadge = () -> mHost.refreshPortraitQualityBadge(currentQualityBadgeLabel());
     private boolean mSheetShowsUpNext;
     private boolean mChromeShown;
     private boolean mSheetClosing;
     private String mHealedBlackVideoId;
     private String mBoundVideoId;
+    private String mLastLiveLabel;
+    private Boolean mLastLiveAtEdge;
 
     private boolean mPolling;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
@@ -412,6 +415,7 @@ final class ModernPlayerChrome {
         mPolling = false;
         mHandler.removeCallbacks(mPoll);
         mHandler.removeCallbacks(mHideUnlockPill);
+        mHandler.removeCallbacks(mRefreshQualityBadge);
         mSheetDrag.cancel();
         cancelSeeking();
     }
@@ -632,6 +636,8 @@ final class ModernPlayerChrome {
         String videoId = video != null ? video.videoId : null;
         if (!TextUtils.equals(videoId, mBoundVideoId)) {
             mBoundVideoId = videoId;
+            mLastLiveLabel = null;
+            mLastLiveAtEdge = null;
             cancelSeeking();
             mSeek.setSecondaryProgress(0);
             mSeek.addSegments(null);
@@ -655,22 +661,31 @@ final class ModernPlayerChrome {
         boolean isLive = currentVideo != null && currentVideo.isLive;
         if (mLivePill != null) {
             if (isLive) {
-                mLivePill.setVisibility(View.VISIBLE);
-                mTime.setVisibility(View.GONE);
+                if (mLivePill.getVisibility() != View.VISIBLE) {
+                    mLivePill.setVisibility(View.VISIBLE);
+                    mTime.setVisibility(View.GONE);
+                }
                 boolean atEdge = LiveEdgePolicy.isAtLiveEdge(position, duration);
                 if (mLiveLabel != null) {
-                    mLiveLabel.setText(LiveEdgePolicy.formatLivePillLabel(
-                            position, duration, mActivity.getString(R.string.mobile_live_badge)));
+                    String nextLabel = LiveEdgePolicy.formatLivePillLabel(
+                            position, duration, mActivity.getString(R.string.mobile_live_badge));
+                    if (!TextUtils.equals(nextLabel, mLastLiveLabel)) {
+                        mLastLiveLabel = nextLabel;
+                        mLiveLabel.setText(nextLabel);
+                    }
                 }
-                if (mLiveDot != null) {
+                if (mLiveDot != null && (mLastLiveAtEdge == null || mLastLiveAtEdge != atEdge)) {
+                    mLastLiveAtEdge = atEdge;
                     android.graphics.drawable.Drawable bg = mLiveDot.getBackground();
                     if (bg != null) {
                         bg.mutate().setTint(atEdge ? 0xFFFF3B30 : 0xFF94A3B8);
                     }
                 }
-            } else {
+            } else if (mLivePill.getVisibility() != View.GONE) {
                 mLivePill.setVisibility(View.GONE);
                 mTime.setVisibility(View.VISIBLE);
+                mLastLiveLabel = null;
+                mLastLiveAtEdge = null;
             }
         }
         if (!mUserSeeking) {
@@ -1208,7 +1223,8 @@ final class ModernPlayerChrome {
             player.reloadPlayback();
         }
         mHost.refreshPortraitQualityBadge(isAuto ? currentQualityBadgeLabel() : displayLabel);
-        mHandler.postDelayed(() -> mHost.refreshPortraitQualityBadge(currentQualityBadgeLabel()), 450);
+        mHandler.removeCallbacks(mRefreshQualityBadge);
+        mHandler.postDelayed(mRefreshQualityBadge, 450);
         Toast.makeText(mActivity,
                 mActivity.getString(R.string.mobile_player_quality_set, displayLabel),
                 Toast.LENGTH_SHORT).show();

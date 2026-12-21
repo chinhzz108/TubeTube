@@ -304,6 +304,9 @@ public class MobileCommentsAdapter extends RecyclerView.Adapter<MobileCommentsAd
         if (badges == null || badges.isEmpty()) {
             return;
         }
+        if (mBadges.size() > 2_000) {
+            mBadges.clear();
+        }
         for (Map.Entry<String, CommentSortPolicy.RichBadge> e : badges.entrySet()) {
             String id = e.getKey();
             CommentSortPolicy.RichBadge add = e.getValue();
@@ -319,9 +322,11 @@ public class MobileCommentsAdapter extends RecyclerView.Adapter<MobileCommentsAd
         notifyDataSetChanged();
     }
 
-    /** Clears rich badges when switching videos or sort tabs. */
+    /** Clears rich badges & optimistic like flags when switching videos or sort tabs. */
     public void clearBadges() {
         mBadges.clear();
+        mOptimisticLiked.clear();
+        mOptimisticUnliked.clear();
     }
 
     /** Optimistically toggles like state & count immediately on tap for crisp UI feedback. */

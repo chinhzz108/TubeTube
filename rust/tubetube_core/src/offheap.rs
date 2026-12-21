@@ -211,44 +211,36 @@ fn global_section_arena() -> &'static Mutex<SectionArena> {
     ARENA.get_or_init(|| Mutex::new(SectionArena::new(MAX_ARENA_ENTRIES, MAX_ARENA_BYTES)))
 }
 
+fn lock_arena() -> std::sync::MutexGuard<'static, SectionArena> {
+    global_section_arena().lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub fn section_arena_put(key: String, raw: &[u8], fingerprint: i64, saved_at_ms: i64) -> bool {
-    match global_section_arena().lock() {
-        Ok(mut g) => g.put(key, raw, fingerprint, saved_at_ms),
-        Err(_) => false,
-    }
+    lock_arena().put(key, raw, fingerprint, saved_at_ms)
 }
 
 pub fn section_arena_get(key: &str) -> Option<(i64, i64, Vec<u8>)> {
-    global_section_arena().lock().ok()?.get(key)
+    lock_arena().get(key)
 }
 
 pub fn section_arena_peek_meta(key: &str) -> Option<(i64, i64)> {
-    global_section_arena().lock().ok()?.peek_meta(key)
+    lock_arena().peek_meta(key)
 }
 
 pub fn section_arena_invalidate(key: &str) {
-    if let Ok(mut g) = global_section_arena().lock() {
-        g.invalidate(key);
-    }
+    lock_arena().invalidate(key);
 }
 
 pub fn section_arena_clear() {
-    if let Ok(mut g) = global_section_arena().lock() {
-        g.clear();
-    }
+    lock_arena().clear();
 }
 
 pub fn section_arena_trim(target_max_bytes: usize) {
-    if let Ok(mut g) = global_section_arena().lock() {
-        g.trim(target_max_bytes);
-    }
+    lock_arena().trim(target_max_bytes);
 }
 
 pub fn section_arena_stats() -> [i64; 3] {
-    match global_section_arena().lock() {
-        Ok(g) => g.stats(),
-        Err(_) => [0, 0, 0],
-    }
+    lock_arena().stats()
 }
 
 /// Compresses `raw` ONCE, stores the compressed `Box<[u8]>` in `SectionArena` (when `arena_key`
@@ -597,6 +589,10 @@ fn global_avatar_store() -> &'static Mutex<AvatarStore> {
     STORE.get_or_init(|| Mutex::new(AvatarStore::new(MAX_AVATAR_ENTRIES)))
 }
 
+fn lock_avatars() -> std::sync::MutexGuard<'static, AvatarStore> {
+    global_avatar_store().lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub fn avatar_load_file(path: &str) -> i32 {
     let p = Path::new(path);
     let meta = match fs::metadata(p) {
@@ -608,68 +604,48 @@ pub fn avatar_load_file(path: &str) -> i32 {
         Ok(b) => b,
         Err(_) => return 0,
     };
-    match global_avatar_store().lock() {
-        Ok(mut g) => g.load_ttav(&bytes) as i32,
-        Err(_) => 0,
-    }
+    lock_avatars().load_ttav(&bytes) as i32
 }
 
 pub fn avatar_get(key: &str) -> Option<String> {
-    global_avatar_store().lock().ok()?.get(key)
+    lock_avatars().get(key)
 }
 
 pub fn avatar_lookup(key: &str) -> AvatarLookup {
-    match global_avatar_store().lock() {
-        Ok(mut g) => g.lookup(key),
-        Err(_) => AvatarLookup::Miss,
-    }
+    lock_avatars().lookup(key)
 }
 
 pub fn avatar_mark_failed(key: &str) {
-    if let Ok(mut g) = global_avatar_store().lock() {
-        g.mark_failed(key);
-    }
+    lock_avatars().mark_failed(key);
 }
 
 pub fn avatar_put(key: &str, url: &str) -> bool {
-    match global_avatar_store().lock() {
-        Ok(mut g) => g.put(key, url),
-        Err(_) => false,
-    }
+    lock_avatars().put(key, url)
 }
 
 pub fn avatar_flush_file(path: &str) -> bool {
-    let blob = match global_avatar_store().lock() {
-        Ok(mut g) => {
-            if !g.dirty {
-                return true;
-            }
-            let b = g.pack_ttav();
-            g.dirty = false;
-            b
+    let blob = {
+        let mut g = lock_avatars();
+        if !g.dirty {
+            return true;
         }
-        Err(_) => return false,
+        let b = g.pack_ttav();
+        g.dirty = false;
+        b
     };
     let ok = write_file_atomic(Path::new(path), &blob);
     if !ok {
-        if let Ok(mut g) = global_avatar_store().lock() {
-            g.dirty = true;
-        }
+        lock_avatars().dirty = true;
     }
     ok
 }
 
 pub fn avatar_trim(max_entries: usize) {
-    if let Ok(mut g) = global_avatar_store().lock() {
-        g.trim(max_entries);
-    }
+    lock_avatars().trim(max_entries);
 }
 
 pub fn avatar_stats() -> [i64; 2] {
-    match global_avatar_store().lock() {
-        Ok(g) => g.stats(),
-        Err(_) => [0, 0],
-    }
+    lock_avatars().stats()
 }
 
 // ============================================================================

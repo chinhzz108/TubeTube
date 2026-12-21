@@ -23,8 +23,9 @@ import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileAmbientPrefs;
 final class AmbientModeController {
     private static final int SAMPLE_W = 16;
     private static final int SAMPLE_H = 9;
-    private static final long SAMPLE_INTERVAL_MS = 1_800L;
+    private static final long SAMPLE_INTERVAL_MS = 2_200L;
     private static final long TRANSITION_MS = 850L;
+    private static final int MIN_CHANNEL_DELTA = 6;
 
     interface Host {
         @Nullable Context getContext();
@@ -35,11 +36,14 @@ final class AmbientModeController {
     private final Host mHost;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final int[] mPixels = new int[SAMPLE_W * SAMPLE_H];
+    private final int[] mGradientColors = new int[3];
+    private java.lang.ref.WeakReference<TextureView> mCachedTextureView;
     private Bitmap mSampleBitmap;
     private View mGlowView;
     private GradientDrawable mGradient;
     private ValueAnimator mAnimator;
     private int mCurrentColor = AmbientColorPolicy.DEFAULT_FALLBACK_COLOR;
+    private boolean mAppliedOnce;
     private boolean mRunning;
 
     private final Runnable mTick = new Runnable() {
@@ -106,18 +110,22 @@ final class AmbientModeController {
             mSampleBitmap.recycle();
         }
         mSampleBitmap = null;
+        mCachedTextureView = null;
         mGlowView = null;
         mGradient = null;
+        mAppliedOnce = false;
     }
 
     private void sampleOnce() {
         Context ctx = mHost.getContext();
-        if (mGlowView == null || ctx == null || !MobileAmbientPrefs.isEnabled(ctx)
+        if (mGlowView == null || !mGlowView.isShown() || ctx == null
+                || !MobileAmbientPrefs.isEnabled(ctx)
                 || !mHost.isPortraitPlayingVisible()) {
             return;
         }
-        TextureView tv = findTextureView(mHost.getPlayerRootView());
-        if (tv == null || !tv.isAvailable()) {
+        TextureView tv = resolveTextureView();
+        if (tv == null || !tv.isAvailable() || !tv.isAttachedToWindow()
+                || tv.getWidth() <= 0 || tv.getHeight() <= 0) {
             return;
         }
         if (mSampleBitmap == null || mSampleBitmap.isRecycled()) {
@@ -134,13 +142,36 @@ final class AmbientModeController {
         }
     }
 
+    @Nullable
+    private TextureView resolveTextureView() {
+        TextureView cached = mCachedTextureView != null ? mCachedTextureView.get() : null;
+        if (cached != null && cached.isAttachedToWindow()) {
+            return cached;
+        }
+        TextureView found = findTextureView(mHost.getPlayerRootView());
+        mCachedTextureView = found != null ? new java.lang.ref.WeakReference<>(found) : null;
+        return found;
+    }
+
+    private static boolean isNoticeableColorDelta(int c1, int c2) {
+        int dr = Math.abs(((c1 >> 16) & 0xFF) - ((c2 >> 16) & 0xFF));
+        int dg = Math.abs(((c1 >> 8) & 0xFF) - ((c2 >> 8) & 0xFF));
+        int db = Math.abs((c1 & 0xFF) - (c2 & 0xFF));
+        return dr > MIN_CHANNEL_DELTA || dg > MIN_CHANNEL_DELTA || db > MIN_CHANNEL_DELTA;
+    }
+
     private void animateToColor(int targetColor, boolean darkTheme) {
-        if (mGradient == null || mGlowView == null) return;
+        if (!mRunning || mGradient == null || mGlowView == null) return;
         final int from = mCurrentColor;
         final int topAlpha = darkTheme ? 105 : 42;
         final int midAlpha = darkTheme ? 38 : 14;
-        if (from == targetColor) {
+        if (!mAppliedOnce) {
+            mAppliedOnce = true;
+            mCurrentColor = targetColor;
             applyGradient(targetColor, topAlpha, midAlpha);
+            return;
+        }
+        if (from == targetColor || !isNoticeableColorDelta(from, targetColor)) {
             return;
         }
         if (mAnimator != null) {
@@ -149,6 +180,10 @@ final class AmbientModeController {
         mAnimator = ValueAnimator.ofFloat(0f, 1f);
         mAnimator.setDuration(TRANSITION_MS);
         mAnimator.addUpdateListener(anim -> {
+            if (!mRunning || mGradient == null || mGlowView == null) {
+                anim.cancel();
+                return;
+            }
             float f = (float) anim.getAnimatedValue();
             int c = AmbientColorPolicy.lerpColor(from, targetColor, f);
             mCurrentColor = c;
@@ -159,11 +194,10 @@ final class AmbientModeController {
 
     private void applyGradient(int rgb, int topAlpha, int midAlpha) {
         if (mGradient == null) return;
-        mGradient.setColors(new int[] {
-                AmbientColorPolicy.withAlpha(rgb, topAlpha),
-                AmbientColorPolicy.withAlpha(rgb, midAlpha),
-                0x00000000
-        });
+        mGradientColors[0] = AmbientColorPolicy.withAlpha(rgb, topAlpha);
+        mGradientColors[1] = AmbientColorPolicy.withAlpha(rgb, midAlpha);
+        mGradientColors[2] = 0x00000000;
+        mGradient.setColors(mGradientColors);
         if (mGlowView != null) {
             mGlowView.invalidate();
         }

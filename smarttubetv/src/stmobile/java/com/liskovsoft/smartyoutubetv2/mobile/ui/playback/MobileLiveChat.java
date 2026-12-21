@@ -218,6 +218,7 @@ final class MobileLiveChat {
         ImageButton sendBtn;
         ProgressBar sendingProgress;
         LinearLayoutManager layoutManager;
+        RecyclerView.OnScrollListener scrollListener;
         boolean dragging;
 
         void attach(View container, boolean enableComposer) {
@@ -249,7 +250,10 @@ final class MobileLiveChat {
             list.setItemAnimator(null);
             // Adapter is attached lazily only while this ChatList is VISIBLE in setShown(),
             // preventing a GONE RecyclerView from accumulating queued adapter updates forever.
-            list.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            if (scrollListener != null) {
+                list.removeOnScrollListener(scrollListener);
+            }
+            scrollListener = new RecyclerView.OnScrollListener() {
                 @Override
                 public void onScrollStateChanged(@NonNull RecyclerView rv, int newState) {
                     dragging = newState == RecyclerView.SCROLL_STATE_DRAGGING;
@@ -264,7 +268,8 @@ final class MobileLiveChat {
                     policy.onScrolled(isAtBottom(), dragging);
                     refreshJump();
                 }
-            });
+            };
+            list.addOnScrollListener(scrollListener);
             jump.setOnClickListener(v -> {
                 policy.onJumpToLatest();
                 scrollToEnd();
@@ -290,6 +295,10 @@ final class MobileLiveChat {
 
         void detach() {
             if (list != null) {
+                if (scrollListener != null) {
+                    list.removeOnScrollListener(scrollListener);
+                    scrollListener = null;
+                }
                 list.setAdapter(null);
             }
             if (root != null) {
@@ -336,12 +345,12 @@ final class MobileLiveChat {
 
         boolean isAtBottom() {
             int count = mAdapter.getItemCount();
-            return count == 0 || layoutManager.findLastVisibleItemPosition() >= count - 1;
+            return count == 0 || layoutManager == null || layoutManager.findLastVisibleItemPosition() >= count - 1;
         }
 
         void scrollToEnd() {
             int count = mAdapter.getItemCount();
-            if (count > 0) {
+            if (count > 0 && list != null) {
                 list.scrollToPosition(count - 1);
             }
         }
@@ -351,14 +360,16 @@ final class MobileLiveChat {
         if (mSending || chatList.input == null || chatList.root == null) {
             return;
         }
-        Context ctx = chatList.root.getContext();
+        final Context viewCtx = chatList.root.getContext();
+        final Context appCtx = viewCtx.getApplicationContext();
         if (!MobileCommentComposer.isSignedIn()) {
-            Toast.makeText(ctx, R.string.mobile_live_chat_signin_required, Toast.LENGTH_SHORT).show();
-            SignInPresenter.instance(ctx).start();
+            Toast.makeText(appCtx, R.string.mobile_live_chat_signin_required, Toast.LENGTH_SHORT).show();
+            SignInPresenter.instance(viewCtx).start();
             return;
         }
         String text = chatList.input.getText() != null ? chatList.input.getText().toString().trim() : "";
-        if (TextUtils.isEmpty(text) || TextUtils.isEmpty(mVideoId)) {
+        final String targetVideoId = mVideoId;
+        if (TextUtils.isEmpty(text) || TextUtils.isEmpty(targetVideoId)) {
             return;
         }
         mSending = true;
@@ -367,7 +378,7 @@ final class MobileLiveChat {
         chatList.input.setEnabled(false);
         KakashiMotion.hapticTick(chatList.sendBtn);
 
-        MobileLiveChatSender.send(mVideoId, text, new MobileLiveChatSender.Callback() {
+        MobileLiveChatSender.send(targetVideoId, text, new MobileLiveChatSender.Callback() {
             @Override
             public void onSent(@NonNull LiveChatMessage optimistic) {
                 mSending = false;
@@ -376,10 +387,13 @@ final class MobileLiveChat {
                 if (chatList.input != null) {
                     chatList.input.setEnabled(true);
                     chatList.input.setText("");
-                    InputMethodManager imm = (InputMethodManager) ctx.getSystemService(Context.INPUT_METHOD_SERVICE);
-                    if (imm != null) {
+                    InputMethodManager imm = (InputMethodManager) appCtx.getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null && chatList.input.getWindowToken() != null) {
                         imm.hideSoftInputFromWindow(chatList.input.getWindowToken(), 0);
                     }
+                }
+                if (!mBound || mReceiver == null || !TextUtils.equals(targetVideoId, mVideoId)) {
+                    return;
                 }
                 int dropped = mBuffer.add(optimistic);
                 if (dropped != LiveChatBuffer.IGNORED) {
@@ -398,9 +412,9 @@ final class MobileLiveChat {
                 if (chatList.sendBtn != null) chatList.sendBtn.setVisibility(View.VISIBLE);
                 if (chatList.sendingProgress != null) chatList.sendingProgress.setVisibility(View.GONE);
                 if (chatList.input != null) chatList.input.setEnabled(true);
-                Toast.makeText(ctx, message, Toast.LENGTH_SHORT).show();
-                if (needSignIn) {
-                    SignInPresenter.instance(ctx).start();
+                Toast.makeText(appCtx, message, Toast.LENGTH_SHORT).show();
+                if (needSignIn && mBound && chatList.root != null) {
+                    SignInPresenter.instance(chatList.root.getContext()).start();
                 }
             }
         });

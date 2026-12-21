@@ -61,6 +61,9 @@ public class ExoPlayerInitializer {
     }
 
     public SimpleExoPlayer createPlayer(Context context, DefaultRenderersFactory renderersFactory, DefaultTrackSelector trackSelector) {
+        if (mPlayer != null) {
+            release();
+        }
         LoadControl customLoadControl = PlaybackBufferHooks.sLoadControlFactory != null
                 ? PlaybackBufferHooks.sLoadControlFactory.create(context, mPlayerData.getVideoBufferType())
                 : null;

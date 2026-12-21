@@ -129,24 +129,17 @@ pub fn settings_index_build(
         Some(idx) => idx,
         None => return false,
     };
-    match global_settings_index().lock() {
-        Ok(mut g) => {
-            *g = Some(built);
-            true
-        }
-        Err(_) => false,
-    }
+    let mut g = global_settings_index().lock().unwrap_or_else(|e| e.into_inner());
+    *g = Some(built);
+    true
 }
 
 pub fn settings_index_query(query: &str, max_results: usize) -> Option<Vec<i32>> {
-    match global_settings_index().lock() {
-        Ok(g) => g.as_ref().map(|idx| idx.query(query, max_results)),
-        Err(_) => None,
-    }
+    let g = global_settings_index().lock().unwrap_or_else(|e| e.into_inner());
+    g.as_ref().map(|idx| idx.query(query, max_results))
 }
 
 pub fn settings_index_clear() {
-    if let Ok(mut g) = global_settings_index().lock() {
-        *g = None;
-    }
+    let mut g = global_settings_index().lock().unwrap_or_else(|e| e.into_inner());
+    *g = None;
 }

@@ -263,7 +263,8 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
                 @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
                 @Override public void afterTextChanged(Editable s) {
                     mHistoryQuery = s != null ? s.toString() : "";
-                    applyHistoryFilter();
+                    mCacheHandler.removeCallbacks(mApplyHistoryFilter);
+                    mCacheHandler.postDelayed(mApplyHistoryFilter, 90L);
                 }
             });
         }
@@ -1860,8 +1861,10 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
                 .show();
     }
 
+    private final Runnable mApplyHistoryFilter = this::applyHistoryFilter;
+
     private void applyHistoryFilter() {
-        if (mCurrentSectionId != MediaGroup.TYPE_HISTORY || mGridAdapter == null) return;
+        if (!isAdded() || mCurrentSectionId != MediaGroup.TYPE_HISTORY || mGridAdapter == null) return;
         if (mFullHistoryVideos.isEmpty() && mGridAdapter.getItemCount() > 0) {
             mFullHistoryVideos.addAll(mGridAdapter.snapshotVideos());
         }
@@ -1930,19 +1933,24 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
     private void downloadPlaylistCard(@NonNull Activity activity, @NonNull Video playlistVideo) {
         ContentService cs = YouTubeServiceManager.instance().getContentService();
         if (cs == null) return;
-        Toast.makeText(activity, R.string.mobile_offline_playlist_fetching, Toast.LENGTH_SHORT).show();
+        final Context appCtx = activity.getApplicationContext();
+        Toast.makeText(appCtx, R.string.mobile_offline_playlist_fetching, Toast.LENGTH_SHORT).show();
         RxHelper.execute(
                 cs.getGroupObserve(playlistVideo.mediaItem != null
                         ? playlistVideo.mediaItem : SimpleMediaItem.from(playlistVideo)),
                 mg -> {
-                    if (!isAdded() || mg == null) return;
+                    Activity liveAct = getActivity();
+                    if (!isAdded() || mg == null || liveAct == null || liveAct.isFinishing()
+                            || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && liveAct.isDestroyed())) {
+                        return;
+                    }
                     VideoGroup vg = VideoGroup.from(mg);
-                    OfflineDownloads.savePlaylistWithNotice(activity,
+                    OfflineDownloads.savePlaylistWithNotice(liveAct,
                             vg != null ? vg.getVideos() : null, playlistVideo.getTitle());
                 },
                 err -> {
                     if (isAdded()) {
-                        Toast.makeText(activity, R.string.mobile_offline_playlist_empty, Toast.LENGTH_SHORT).show();
+                        Toast.makeText(appCtx, R.string.mobile_offline_playlist_empty, Toast.LENGTH_SHORT).show();
                     }
                 });
     }

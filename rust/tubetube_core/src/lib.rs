@@ -3974,4 +3974,83 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn soak_multi_hour_offheap_arena_avatars_and_stream_tracker_stay_bounded() {
+        // 1. SectionArena soak: 1,500 tab writes + trims must remain strictly <= 2 MiB & <= 16 entries.
+        let mut arena = offheap::SectionArena::new(16, 2 * 1024 * 1024);
+        let sample_feed = "vid_0001\tTiêu đề tiếng Việt dài\tKênh YouTube\thttps://i.ytimg.com/vi/abc/hq.jpg\t12:34\n"
+            .repeat(60);
+        let feed_bytes = sample_feed.as_bytes();
+        for i in 0..1_500usize {
+            let key = format!("acc0:sec_{}", i % 40);
+            assert!(arena.put(key.clone(), feed_bytes, i as i64, 1_700_000_000_000 + i as i64));
+            if i % 50 == 0 {
+                let got = arena.get(&key).expect("recent key in arena");
+                assert_eq!(got.2.len(), feed_bytes.len());
+            }
+            if i % 200 == 0 {
+                arena.trim(256 * 1024);
+                let st = arena.stats();
+                assert!(st[1] <= 256 * 1024, "trimmed arena exceeded cap: {}", st[1]);
+            }
+        }
+        let st = arena.stats();
+        assert!(st[0] <= 16 && st[1] <= 2 * 1024 * 1024);
+
+        // 2. AvatarStore soak: 2,500 puts + 1,500 failed marks stay strictly bounded.
+        let mut avatars = offheap::AvatarStore::new(600);
+        for i in 0..2_500usize {
+            avatars.put(&format!("UC_chan_{}", i), &format!("https://yt3.ggpht.com/av_{}.jpg", i));
+            if i % 2 == 0 {
+                avatars.mark_failed(&format!("UC_fail_{}", i));
+            }
+        }
+        let av_st = avatars.stats();
+        assert!(av_st[0] <= 600, "avatar store exceeded entry cap: {}", av_st[0]);
+        avatars.trim(250);
+        assert!(avatars.stats()[0] <= 250);
+
+        // 3. StreamSpanTracker soak: 50 consecutive videos including a 4-hour 1440p sliding window.
+        let mut tracker = stream_cache::StreamSpanTracker::new();
+        for v in 0..50usize {
+            let gen = tracker.begin_video(&format!("vid_{:04}", v));
+            let clen = 4_000_000_000u64; // 4 GB 4-hour VOD
+            let dur_ms = 4 * 3_600_000u64;
+            let chunk = 2 * 1024 * 1024u64;
+            let mut cursor = 0u64;
+            for step in 0..200u64 {
+                let start = step * chunk;
+                let end = start + chunk;
+                tracker.record_span(gen, false, 271, start, end, clen, dur_ms);
+                // Evict old behind-the-playhead fragments once window > 180 MB
+                if start >= 180 * 1024 * 1024 {
+                    let evict_start = start - 180 * 1024 * 1024;
+                    tracker.remove_span(gen, false, 271, evict_start, evict_start + chunk);
+                    cursor = evict_start + chunk;
+                }
+                let buf_ms = tracker.compute_disk_buffered_ms(gen, (step * 20_000) as i64, (step * 20_000 + 30_000) as i64, dur_ms as i64, cursor as i64);
+                assert!(buf_ms >= 0 && buf_ms <= dur_ms as i64);
+            }
+            let stats = tracker.stats(gen, cursor as i64);
+            assert!(stats[1] <= 190 * 1024 * 1024, "sliding window exceeded budget: {}", stats[1]);
+        }
+
+        // 4. Ambient color sampler soak: 5,000 frames (16x9) always return opaque cinema-safe ARGB.
+        let mut frame = vec![0i32; 16 * 9];
+        for f in 0..5_000u32 {
+            let r = (f.wrapping_mul(37)) & 0xFF;
+            let g = (f.wrapping_mul(73)) & 0xFF;
+            let b = (f.wrapping_mul(113)) & 0xFF;
+            let argb = (0xFF00_0000u32 | (r << 16) | (g << 8) | b) as i32;
+            frame.fill(argb);
+            let col = ambient::extract_ambient_color(&frame) as u32;
+            assert_eq!(col >> 24, 0xFF);
+            let rf = ((col >> 16) & 0xFF) as f32 / 255.0;
+            let gf = ((col >> 8) & 0xFF) as f32 / 255.0;
+            let bf = (col & 0xFF) as f32 / 255.0;
+            let lum = 0.2126 * rf + 0.7152 * gf + 0.0722 * bf;
+            assert!(lum <= 0.61, "frame {f} luminance {lum} out of safe bounds");
+        }
+    }
 }

@@ -15,6 +15,9 @@ pub const FORMAT_VERSION: u8 = 1;
 
 pub const BADGE_PINNED: u8 = 1;
 pub const BADGE_HEARTED: u8 = 2;
+pub const MAX_PARSED_COMMENTS: usize = 2_000;
+pub const MAX_PARSED_POSTS: usize = 500;
+const MAX_JSON_INPUT_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, Default)]
 pub struct ParsedComment {
@@ -119,6 +122,11 @@ fn collect_sort_tokens(slice: &[u8]) -> Vec<String> {
 /// per item: `[u8 flags][7x (u32+bytes): id, msg, author, photo, date, likes, replies]`
 /// `[u32 extraBadgeCount]` per badge: `[id: u32+bytes][u8 flags]`
 pub fn parse_comments_page_flat(json: &[u8]) -> Vec<u8> {
+    let json = if json.len() > MAX_JSON_INPUT_BYTES {
+        &json[..MAX_JSON_INPUT_BYTES]
+    } else {
+        json
+    };
     let mut entity_comments: HashMap<String, ParsedComment> = HashMap::new();
     let mut toolbar_hearts: HashMap<String, bool> = HashMap::new();
     let mut thread_order: Vec<ThreadRef> = Vec::new();
@@ -200,7 +208,13 @@ pub fn parse_comments_page_flat(json: &[u8]) -> Vec<u8> {
         }
     }
 
-    let mut out = Vec::with_capacity(64 + items.len() * 128 + extra_badges.len() * 32);
+    if items.len() > MAX_PARSED_COMMENTS {
+        items.truncate(MAX_PARSED_COMMENTS);
+    }
+    let cap = 64usize
+        .saturating_add(items.len().saturating_mul(128))
+        .saturating_add(extra_badges.len().min(MAX_PARSED_COMMENTS).saturating_mul(32));
+    let mut out = Vec::with_capacity(cap);
     out.extend_from_slice(TTCM_MAGIC);
     out.push(FORMAT_VERSION);
     push_str(&mut out, &next_token);
@@ -432,8 +446,14 @@ pub fn detect_badge_flags_bytes(slice: &[u8]) -> u8 {
 /// `[4B "TTCP"][1B ver=1][nextToken: u32+bytes][u32 count]`
 /// per post: `[9x (u32+bytes): postId, author, avatar, publishedTime, content, imageUrl, pollText, likeCount, commentCount]`
 pub fn parse_community_posts_flat(json: &[u8]) -> Vec<u8> {
+    let json = if json.len() > MAX_JSON_INPUT_BYTES {
+        &json[..MAX_JSON_INPUT_BYTES]
+    } else {
+        json
+    };
     let (posts, next_token) = parse_community_posts(json);
-    let mut out = Vec::with_capacity(64 + posts.len() * 192);
+    let cap = 64usize.saturating_add(posts.len().min(MAX_PARSED_POSTS).saturating_mul(192));
+    let mut out = Vec::with_capacity(cap);
     out.extend_from_slice(TTCP_MAGIC);
     out.push(FORMAT_VERSION);
     push_str(&mut out, &next_token);
@@ -471,8 +491,10 @@ pub fn parse_community_posts(json: &[u8]) -> (Vec<CommunityPost>, String) {
             {
                 let start = sc.i;
                 if sc.skip_value().is_some() {
-                    if let Some(p) = parse_single_community_post(&json[start..sc.i]) {
-                        posts.push(p);
+                    if posts.len() < MAX_PARSED_POSTS {
+                        if let Some(p) = parse_single_community_post(&json[start..sc.i]) {
+                            posts.push(p);
+                        }
                     }
                 }
             } else if key == b"continuationItemRenderer" && sc.peek() == Some(b'{') {
@@ -599,17 +621,18 @@ fn parse_poll_summary(att: &[u8]) -> String {
                         let mut csc = Scanner::new(&att[c_start..sc.i]);
                         while csc.i < csc.b.len() {
                             if csc.b[csc.i] == b'"' {
-                                if let Some(ck) = csc.scan_string_raw() {
+                                let Some(ck) = csc.scan_string_raw() else {
+                                    break;
+                                };
+                                csc.skip_ws();
+                                if csc.consume(b':') {
                                     csc.skip_ws();
-                                    if csc.consume(b':') {
-                                        csc.skip_ws();
-                                        if ck == b"text" && csc.peek() == Some(b'{') {
-                                            let label = read_yt_text_object(&mut csc);
-                                            if !label.is_empty() {
-                                                choices.push(label);
-                                            }
-                                            break;
+                                    if ck == b"text" && csc.peek() == Some(b'{') {
+                                        let label = read_yt_text_object(&mut csc);
+                                        if !label.is_empty() {
+                                            choices.push(label);
                                         }
+                                        break;
                                     }
                                 }
                             } else {
@@ -663,13 +686,14 @@ fn parse_comment_button_count(slice: &[u8]) -> String {
                     let mut ssc = Scanner::new(sub);
                     while ssc.i < ssc.b.len() {
                         if ssc.b[ssc.i] == b'"' {
-                            if let Some(sk) = ssc.scan_string_raw() {
+                            let Some(sk) = ssc.scan_string_raw() else {
+                                break;
+                            };
+                            ssc.skip_ws();
+                            if ssc.consume(b':') {
                                 ssc.skip_ws();
-                                if ssc.consume(b':') {
-                                    ssc.skip_ws();
-                                    if sk == b"text" && ssc.peek() == Some(b'{') {
-                                        return read_yt_text_object(&mut ssc);
-                                    }
+                                if sk == b"text" && ssc.peek() == Some(b'{') {
+                                    return read_yt_text_object(&mut ssc);
                                 }
                             }
                         } else {
@@ -877,5 +901,30 @@ mod tests {
         assert_eq!(posts[0].comment_count, "88");
         assert!(posts[0].poll_text.contains("• Rust"));
         assert!(posts[0].poll_text.contains("5.4K votes"));
+    }
+
+    #[test]
+    fn soak_malformed_truncated_json_never_hangs_or_panics() {
+        let cases: &[&[u8]] = &[
+            b"",
+            b"{",
+            br#"{"sortFilterSubMenuRenderer":{"subMenuItems":[{"token":"unterminated"#,
+            br#"{"backstagePostRenderer":{"postId":12345,"backstageAttachment":{"pollRenderer":{"choices":[{"text":{"runs":[{"text":"unterminated"#,
+            br#"{"backstagePostRenderer":{"actionButtons":{"replyButton":{"text":"unterminated"#,
+            br#"{"frameworkUpdates":{"entityBatchUpdate":{"mutations":[{"entityKey":"k","payload":{"commentEntityPayload":{"content":"unterminated"#,
+            b"\xFF\xFE\x00\"backstagePostRenderer\":{\"content\":\"broken",
+        ];
+        for c in cases {
+            let _ = extract_comment_sort_tokens_flat(c);
+            let _ = parse_comments_page_flat(c);
+            let _ = parse_community_posts_flat(c);
+        }
+        // Deeply nested JSON (2,000 levels) must skip iteratively with zero stack overflow
+        let mut deep = Vec::with_capacity(4096);
+        deep.extend(std::iter::repeat(b'{').take(2_000));
+        deep.extend_from_slice(br#""postId":"ok""#);
+        deep.extend(std::iter::repeat(b'}').take(2_000));
+        let _ = parse_comments_page_flat(&deep);
+        let _ = parse_community_posts_flat(&deep);
     }
 }

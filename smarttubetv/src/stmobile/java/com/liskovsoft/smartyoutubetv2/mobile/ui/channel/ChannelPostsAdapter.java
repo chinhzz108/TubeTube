@@ -1,7 +1,10 @@
 package com.liskovsoft.smartyoutubetv2.mobile.ui.channel;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -22,26 +25,52 @@ import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiMotion;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** Renders YouTube Channel Community Posts (text, images, polls, likes & comment counts). */
 final class ChannelPostsAdapter extends RecyclerView.Adapter<ChannelPostsAdapter.Holder> {
+    static final int MAX_POSTS = 200;
+
     private final List<ChannelCommunityParser.CommunityPost> mItems = new ArrayList<>();
+    private final Set<String> mSeenIds = new HashSet<>();
     private RequestOptions mAvatarOpts;
     private RequestOptions mImageOpts;
+
+    private static boolean isContextAlive(Context context) {
+        Context c = context;
+        while (c instanceof ContextWrapper) {
+            if (c instanceof Activity) {
+                Activity a = (Activity) c;
+                if (a.isFinishing()) return false;
+                return Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR1 || !a.isDestroyed();
+            }
+            c = ((ContextWrapper) c).getBaseContext();
+        }
+        return c != null;
+    }
 
     void setPosts(List<ChannelCommunityParser.CommunityPost> posts, boolean append) {
         if (!append) {
             mItems.clear();
+            mSeenIds.clear();
         }
         if (posts != null) {
-            mItems.addAll(posts);
+            for (ChannelCommunityParser.CommunityPost p : posts) {
+                if (p == null || mItems.size() >= MAX_POSTS) break;
+                if (!TextUtils.isEmpty(p.postId) && !mSeenIds.add(p.postId)) {
+                    continue;
+                }
+                mItems.add(p);
+            }
         }
         notifyDataSetChanged();
     }
 
     void clear() {
         mItems.clear();
+        mSeenIds.clear();
         notifyDataSetChanged();
     }
 
@@ -57,8 +86,15 @@ final class ChannelPostsAdapter extends RecyclerView.Adapter<ChannelPostsAdapter
         float d = ctx.getResources().getDisplayMetrics().density;
         if (mAvatarOpts == null) {
             int av = Math.round(36 * d);
+            int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+            int maxImgW = Math.max(320, Math.min(screenW, Math.round(640 * d)));
+            int maxImgH = Math.max(240, Math.round(280 * d));
             mAvatarOpts = new RequestOptions().circleCrop().override(av, av).dontAnimate();
-            mImageOpts = new RequestOptions().format(DecodeFormat.PREFER_RGB_565).dontAnimate();
+            mImageOpts = new RequestOptions()
+                    .format(DecodeFormat.PREFER_RGB_565)
+                    .override(maxImgW, maxImgH)
+                    .centerInside()
+                    .dontAnimate();
         }
 
         LinearLayout card = new LinearLayout(ctx);
@@ -168,18 +204,22 @@ final class ChannelPostsAdapter extends RecyclerView.Adapter<ChannelPostsAdapter
         }
 
         Context ctx = h.itemView.getContext();
-        if (!TextUtils.isEmpty(post.avatarUrl)) {
+        boolean alive = isContextAlive(ctx);
+        if (!TextUtils.isEmpty(post.avatarUrl) && alive) {
             Glide.with(ctx).load(post.avatarUrl).apply(mAvatarOpts).into(h.avatar);
             h.avatar.setVisibility(View.VISIBLE);
         } else {
+            if (alive) Glide.with(ctx).clear(h.avatar);
+            else h.avatar.setImageDrawable(null);
             h.avatar.setVisibility(View.GONE);
         }
 
-        if (!TextUtils.isEmpty(post.imageUrl)) {
+        if (!TextUtils.isEmpty(post.imageUrl) && alive) {
             Glide.with(ctx).load(post.imageUrl).apply(mImageOpts).into(h.image);
             h.image.setVisibility(View.VISIBLE);
         } else {
-            Glide.with(ctx).clear(h.image);
+            if (alive) Glide.with(ctx).clear(h.image);
+            else h.image.setImageDrawable(null);
             h.image.setVisibility(View.GONE);
         }
 
@@ -193,6 +233,19 @@ final class ChannelPostsAdapter extends RecyclerView.Adapter<ChannelPostsAdapter
         }
         h.footer.setText(fb.toString());
         h.footer.setVisibility(fb.length() > 0 ? View.VISIBLE : View.GONE);
+    }
+
+    @Override
+    public void onViewRecycled(@NonNull Holder h) {
+        super.onViewRecycled(h);
+        Context ctx = h.itemView.getContext();
+        if (isContextAlive(ctx)) {
+            Glide.with(ctx).clear(h.avatar);
+            Glide.with(ctx).clear(h.image);
+        } else {
+            h.avatar.setImageDrawable(null);
+            h.image.setImageDrawable(null);
+        }
     }
 
     static final class Holder extends RecyclerView.ViewHolder {

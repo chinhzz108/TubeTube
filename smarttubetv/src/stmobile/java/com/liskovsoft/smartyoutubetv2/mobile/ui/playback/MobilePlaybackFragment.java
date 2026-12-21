@@ -550,6 +550,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
             }
         }
         mAdaptiveQuality.stop();
+        if (mAmbientMode != null) mAmbientMode.stop();
         mPendingVideoRestoreFormat = null;
         mChromeHandler.removeCallbacks(mRetryVideoRestore);
         mBackgroundAudioOnly = true;

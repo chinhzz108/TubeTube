@@ -2,6 +2,9 @@ package com.liskovsoft.smartyoutubetv2.mobile.offline;
 
 import android.app.Activity;
 import android.content.Context;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.widget.Toast;
 
 import androidx.work.BackoffPolicy;
@@ -20,11 +23,25 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 /** Entry points: start / pause / resume / cancel a save, and the "Save offline" user action. */
 public final class OfflineDownloads {
+    private static final ExecutorService sBatchExec = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "TubeTube-OfflineBatch");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final Handler sMain = new Handler(Looper.getMainLooper());
+
     private OfflineDownloads() {}
+
+    private static boolean isActivityAlive(Activity activity) {
+        if (activity == null || activity.isFinishing()) return false;
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR1 || !activity.isDestroyed();
+    }
 
     private static String workName(String videoId) {
         return "offline_" + videoId;
@@ -106,7 +123,7 @@ public final class OfflineDownloads {
      */
     public static void saveWithNotice(final Activity activity, final String videoId, final String title,
                                       final String author) {
-        if (!OfflineStore.isValidVideoId(videoId) || !OfflineSupport.isSupported()) {
+        if (!isActivityAlive(activity) || !OfflineStore.isValidVideoId(videoId) || !OfflineSupport.isSupported()) {
             return;
         }
         if (!OfflinePrefs.isNoticeShown(activity)) {
@@ -194,12 +211,13 @@ public final class OfflineDownloads {
     public static void savePlaylistWithNotice(final Activity activity,
                                               final List<Video> videos,
                                               final String playlistTitle) {
-        if (activity == null || !OfflineSupport.isSupported() || videos == null || videos.isEmpty()) {
+        if (!isActivityAlive(activity) || !OfflineSupport.isSupported() || videos == null || videos.isEmpty()) {
             if (activity != null) {
-                Toast.makeText(activity, R.string.mobile_offline_playlist_empty, Toast.LENGTH_SHORT).show();
+                Toast.makeText(activity.getApplicationContext(), R.string.mobile_offline_playlist_empty, Toast.LENGTH_SHORT).show();
             }
             return;
         }
+        final Context appCtx = activity.getApplicationContext();
         final List<Video> eligible = new ArrayList<>();
         final Set<String> seen = new HashSet<>();
         OfflineStore store = OfflinePrefs.store(activity);
@@ -237,20 +255,26 @@ public final class OfflineDownloads {
                     .setSingleChoiceItems(labels, checked, (d, which) -> {
                         d.dismiss();
                         int maxHeight = QUALITIES[which];
-                        OfflinePrefs.setQuality(activity, maxHeight);
-                        int queued = 0;
-                        for (Video v : eligible) {
-                            if (startSilent(activity, v.videoId, v.title, v.author, maxHeight)) {
-                                queued++;
+                        OfflinePrefs.setQuality(appCtx, maxHeight);
+                        // Enqueue batch downloads off the UI thread so 50-100 video playlists never ANR.
+                        sBatchExec.execute(() -> {
+                            int queued = 0;
+                            for (Video v : eligible) {
+                                if (startSilent(appCtx, v.videoId, v.title, v.author, maxHeight)) {
+                                    queued++;
+                                }
                             }
-                        }
-                        if (queued > 0) {
-                            Toast.makeText(activity,
-                                    activity.getString(R.string.mobile_offline_playlist_queued, queued),
-                                    Toast.LENGTH_LONG).show();
-                        } else {
-                            Toast.makeText(activity, R.string.mobile_offline_playlist_empty, Toast.LENGTH_SHORT).show();
-                        }
+                            final int finalQueued = queued;
+                            sMain.post(() -> {
+                                if (finalQueued > 0) {
+                                    Toast.makeText(appCtx,
+                                            appCtx.getString(R.string.mobile_offline_playlist_queued, finalQueued),
+                                            Toast.LENGTH_LONG).show();
+                                } else {
+                                    Toast.makeText(appCtx, R.string.mobile_offline_playlist_empty, Toast.LENGTH_SHORT).show();
+                                }
+                            });
+                        });
                     })
                     .setNegativeButton(android.R.string.cancel, null)
                     .show();

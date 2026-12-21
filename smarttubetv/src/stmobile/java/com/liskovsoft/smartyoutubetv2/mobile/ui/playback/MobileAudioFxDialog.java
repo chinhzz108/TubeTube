@@ -1,6 +1,9 @@
 package com.liskovsoft.smartyoutubetv2.mobile.ui.playback;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.ContextWrapper;
+import android.os.Build;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.widget.CheckBox;
@@ -25,8 +28,21 @@ public final class MobileAudioFxDialog {
 
     private MobileAudioFxDialog() {}
 
+    private static boolean isContextAlive(Context context) {
+        Context c = context;
+        while (c instanceof ContextWrapper) {
+            if (c instanceof Activity) {
+                Activity a = (Activity) c;
+                if (a.isFinishing()) return false;
+                return Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR1 || !a.isDestroyed();
+            }
+            c = ((ContextWrapper) c).getBaseContext();
+        }
+        return c != null;
+    }
+
     public static void show(Context context, Runnable onChanged) {
-        if (context == null) return;
+        if (!isContextAlive(context)) return;
         final boolean vi = MobileAudioFxPrefs.isVietnamese(context);
         final float d = context.getResources().getDisplayMetrics().density;
         int padH = Math.round(20 * d);

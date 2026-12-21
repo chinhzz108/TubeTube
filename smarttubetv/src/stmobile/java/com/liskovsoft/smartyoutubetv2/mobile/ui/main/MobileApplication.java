@@ -62,6 +62,7 @@ import com.liskovsoft.smartyoutubetv2.mobile.nativecore.TubeTubeRustBridge;
 import com.liskovsoft.smartyoutubetv2.mobile.notifications.NotificationPollWorker;
 import com.liskovsoft.smartyoutubetv2.mobile.stats.StatsReporter;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.MobileAudioFxController;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.MobileLiveChatSender;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.MobilePlaybackActivity;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.SingleVideoDiskCache;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.VideoQualitySelector;
@@ -674,6 +675,7 @@ public class MobileApplication extends MainApplication {
         SectionMemoryCache.compactAllActiveToOffHeap();
         ChannelAvatarLoader.trimMemory();
         MobileCommentComposer.trimMemory();
+        MobileLiveChatSender.trimMemory();
         if (appBackgrounded) {
             TubeTubeRustBridge.settingsIndexClear();
         }

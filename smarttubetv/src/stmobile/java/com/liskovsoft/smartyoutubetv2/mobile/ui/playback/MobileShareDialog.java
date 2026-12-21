@@ -1,9 +1,12 @@
 package com.liskovsoft.smartyoutubetv2.mobile.ui.playback;
 
+import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.net.Uri;
+import android.os.Build;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.widget.CheckBox;
@@ -32,8 +35,21 @@ final class MobileShareDialog {
     private MobileShareDialog() {
     }
 
+    private static boolean isContextAlive(Context context) {
+        Context c = context;
+        while (c instanceof ContextWrapper) {
+            if (c instanceof Activity) {
+                Activity a = (Activity) c;
+                if (a.isFinishing()) return false;
+                return Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR1 || !a.isDestroyed();
+            }
+            c = ((ContextWrapper) c).getBaseContext();
+        }
+        return c != null;
+    }
+
     static void show(Context context) {
-        if (context == null) {
+        if (!isContextAlive(context)) {
             return;
         }
         PlaybackPresenter presenter = PlaybackPresenter.instance(context);

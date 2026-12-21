@@ -1,6 +1,9 @@
 package com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.ContextWrapper;
+import android.os.Build;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -32,11 +35,26 @@ import io.reactivex.Observable;
 public final class MobilePlaylistManager {
     private MobilePlaylistManager() {}
 
+    private static boolean isContextAlive(@Nullable Context context) {
+        Context c = context;
+        while (c instanceof ContextWrapper) {
+            if (c instanceof Activity) {
+                Activity a = (Activity) c;
+                if (a.isFinishing()) return false;
+                return Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR1 || !a.isDestroyed();
+            }
+            c = ((ContextWrapper) c).getBaseContext();
+        }
+        return c != null;
+    }
+
     public static void promptCreatePlaylist(@NonNull Context context,
                                             @Nullable String initialVideoId,
                                             @Nullable Runnable onSuccess) {
+        if (!isContextAlive(context)) return;
+        final Context appCtx = context.getApplicationContext();
         if (!YouTubeSignInService.instance().isSigned()) {
-            Toast.makeText(context, R.string.mobile_playlist_signin_required, Toast.LENGTH_SHORT).show();
+            Toast.makeText(appCtx, R.string.mobile_playlist_signin_required, Toast.LENGTH_SHORT).show();
             return;
         }
         EditText input = createNameInput(context, null);
@@ -50,10 +68,10 @@ public final class MobilePlaylistManager {
                     if (svc == null) return;
                     RxHelper.execute(
                             svc.createPlaylistObserve(name, initialVideoId),
-                            err -> Toast.makeText(context, R.string.mobile_playlist_action_failed, Toast.LENGTH_SHORT).show(),
+                            err -> Toast.makeText(appCtx, R.string.mobile_playlist_action_failed, Toast.LENGTH_SHORT).show(),
                             () -> {
-                                Toast.makeText(context,
-                                        context.getString(R.string.mobile_playlist_created, name),
+                                Toast.makeText(appCtx,
+                                        appCtx.getString(R.string.mobile_playlist_created, name),
                                         Toast.LENGTH_SHORT).show();
                                 if (onSuccess != null) onSuccess.run();
                             });
@@ -65,8 +83,10 @@ public final class MobilePlaylistManager {
     /** Creates a new YouTube playlist and populates it with every video currently in the Queue. */
     public static void promptSaveQueueAsPlaylist(@NonNull Context context,
                                                  @NonNull List<Video> queueVideos) {
+        if (!isContextAlive(context)) return;
+        final Context appCtx = context.getApplicationContext();
         if (!YouTubeSignInService.instance().isSigned()) {
-            Toast.makeText(context, R.string.mobile_playlist_signin_required, Toast.LENGTH_SHORT).show();
+            Toast.makeText(appCtx, R.string.mobile_playlist_signin_required, Toast.LENGTH_SHORT).show();
             return;
         }
         List<String> ids = new ArrayList<>();
@@ -76,7 +96,7 @@ public final class MobilePlaylistManager {
             }
         }
         if (ids.isEmpty()) {
-            Toast.makeText(context, R.string.mobile_queue_empty, Toast.LENGTH_SHORT).show();
+            Toast.makeText(appCtx, R.string.mobile_queue_empty, Toast.LENGTH_SHORT).show();
             return;
         }
 
@@ -111,9 +131,9 @@ public final class MobilePlaylistManager {
                                                     return Observable.concat(adds);
                                                 });
                                     })),
-                            err -> Toast.makeText(context, R.string.mobile_playlist_action_failed, Toast.LENGTH_SHORT).show(),
-                            () -> Toast.makeText(context,
-                                    context.getString(R.string.mobile_playlist_saved_queue, ids.size(), name),
+                            err -> Toast.makeText(appCtx, R.string.mobile_playlist_action_failed, Toast.LENGTH_SHORT).show(),
+                            () -> Toast.makeText(appCtx,
+                                    appCtx.getString(R.string.mobile_playlist_saved_queue, ids.size(), name),
                                     Toast.LENGTH_LONG).show());
                 })
                 .setNegativeButton(android.R.string.cancel, null)
@@ -124,8 +144,11 @@ public final class MobilePlaylistManager {
     public static void showManagePlaylistsDialog(@NonNull Context context,
                                                  @Nullable String sampleVideoId,
                                                  @Nullable Runnable onChanged) {
+        if (!isContextAlive(context)) return;
+        final Context appCtx = context.getApplicationContext();
+        final java.lang.ref.WeakReference<Context> ctxRef = new java.lang.ref.WeakReference<>(context);
         if (!YouTubeSignInService.instance().isSigned()) {
-            Toast.makeText(context, R.string.mobile_playlist_signin_required, Toast.LENGTH_SHORT).show();
+            Toast.makeText(appCtx, R.string.mobile_playlist_signin_required, Toast.LENGTH_SHORT).show();
             return;
         }
         MediaItemService svc = YouTubeServiceManager.instance().getMediaItemService();
@@ -134,6 +157,8 @@ public final class MobilePlaylistManager {
         RxHelper.execute(
                 svc.getPlaylistsInfoObserve(probeId),
                 infos -> {
+                    Context uiCtx = ctxRef.get();
+                    if (!isContextAlive(uiCtx)) return;
                     List<PlaylistInfo> editable = new ArrayList<>();
                     if (infos != null) {
                         for (PlaylistInfo info : infos) {
@@ -145,30 +170,32 @@ public final class MobilePlaylistManager {
                         }
                     }
                     CharSequence[] rows = new CharSequence[editable.size() + 1];
-                    rows[0] = "+  " + context.getString(R.string.mobile_playlist_create);
+                    rows[0] = "+  " + uiCtx.getString(R.string.mobile_playlist_create);
                     for (int i = 0; i < editable.size(); i++) {
                         String t = editable.get(i).getTitle();
                         rows[i + 1] = !TextUtils.isEmpty(t) ? t : editable.get(i).getPlaylistId();
                     }
-                    OfflineDialogs.builder(context)
+                    OfflineDialogs.builder(uiCtx)
                             .setTitle(R.string.mobile_playlist_manage_title)
                             .setItems(rows, (d, which) -> {
+                                if (!isContextAlive(uiCtx)) return;
                                 if (which == 0) {
-                                    promptCreatePlaylist(context, sampleVideoId, onChanged);
+                                    promptCreatePlaylist(uiCtx, sampleVideoId, onChanged);
                                     return;
                                 }
                                 PlaylistInfo picked = editable.get(which - 1);
-                                showSinglePlaylistActions(context, picked, onChanged);
+                                showSinglePlaylistActions(uiCtx, picked, onChanged);
                             })
                             .setNegativeButton(android.R.string.cancel, null)
                             .show();
                 },
-                err -> Toast.makeText(context, R.string.mobile_playlist_action_failed, Toast.LENGTH_SHORT).show());
+                err -> Toast.makeText(appCtx, R.string.mobile_playlist_action_failed, Toast.LENGTH_SHORT).show());
     }
 
     private static void showSinglePlaylistActions(@NonNull Context context,
                                                   @NonNull PlaylistInfo playlist,
                                                   @Nullable Runnable onChanged) {
+        if (!isContextAlive(context)) return;
         String title = playlist.getTitle() != null ? playlist.getTitle() : "";
         CharSequence[] actions = new CharSequence[] {
                 context.getString(R.string.mobile_playlist_rename),
@@ -177,6 +204,7 @@ public final class MobilePlaylistManager {
         OfflineDialogs.builder(context)
                 .setTitle(title)
                 .setItems(actions, (d, which) -> {
+                    if (!isContextAlive(context)) return;
                     if (which == 0) {
                         promptRenamePlaylist(context, playlist.getPlaylistId(), title, onChanged);
                     } else {
@@ -190,6 +218,8 @@ public final class MobilePlaylistManager {
                                             @NonNull String playlistId,
                                             @Nullable String currentName,
                                             @Nullable Runnable onSuccess) {
+        if (!isContextAlive(context)) return;
+        final Context appCtx = context.getApplicationContext();
         EditText input = createNameInput(context, currentName);
         OfflineDialogs.builder(context)
                 .setTitle(R.string.mobile_playlist_rename)
@@ -201,7 +231,7 @@ public final class MobilePlaylistManager {
                     if (svc == null) return;
                     RxHelper.execute(
                             svc.renamePlaylistObserve(playlistId, newName),
-                            err -> Toast.makeText(context, R.string.mobile_playlist_action_failed, Toast.LENGTH_SHORT).show(),
+                            err -> Toast.makeText(appCtx, R.string.mobile_playlist_action_failed, Toast.LENGTH_SHORT).show(),
                             () -> {
                                 if (onSuccess != null) onSuccess.run();
                             });
@@ -214,6 +244,8 @@ public final class MobilePlaylistManager {
                                              @NonNull String playlistId,
                                              @Nullable String title,
                                              @Nullable Runnable onSuccess) {
+        if (!isContextAlive(context)) return;
+        final Context appCtx = context.getApplicationContext();
         OfflineDialogs.builder(context)
                 .setTitle(R.string.mobile_playlist_delete)
                 .setMessage(context.getString(R.string.mobile_playlist_delete_confirm,
@@ -223,7 +255,7 @@ public final class MobilePlaylistManager {
                     if (svc == null) return;
                     RxHelper.execute(
                             svc.removePlaylistObserve(playlistId),
-                            err -> Toast.makeText(context, R.string.mobile_playlist_action_failed, Toast.LENGTH_SHORT).show(),
+                            err -> Toast.makeText(appCtx, R.string.mobile_playlist_action_failed, Toast.LENGTH_SHORT).show(),
                             () -> {
                                 if (onSuccess != null) onSuccess.run();
                             });

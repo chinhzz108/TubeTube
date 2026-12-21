@@ -14,6 +14,8 @@ import com.liskovsoft.smartyoutubetv2.mobile.nativecore.TubeTubeRustBridge;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs.MobileCommentComposer;
 import com.liskovsoft.youtubeapi.common.helpers.PostDataHelper;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.nio.charset.Charset;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -33,9 +35,10 @@ import okhttp3.ResponseBody;
  * Reuses {@link MobileCommentComposer}'s cached OAuth Bearer token + automatic 401 refresh and
  * extracts `sendLiveChatMessageEndpoint.params` via TubeTube's zero-DOM Rust scanner.
  */
-final class MobileLiveChatSender {
+public final class MobileLiveChatSender {
     private static final String TAG = "LiveChatSender";
     private static final Charset UTF_8 = Charset.forName("UTF-8");
+    private static final int MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
     private static final String URL_NEXT = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false";
     private static final String URL_GET_CHAT = "https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?prettyPrint=false";
     private static final String URL_SEND_CHAT = "https://www.youtube.com/youtubei/v1/live_chat/send_message?prettyPrint=false";
@@ -52,6 +55,11 @@ final class MobileLiveChatSender {
     }
 
     private MobileLiveChatSender() {}
+
+    /** Releases cached stream send-params under background memory trim or account change. */
+    public static void trimMemory() {
+        sSendParamsCache.clear();
+    }
 
     static void send(@NonNull String videoId, @NonNull String rawText, @NonNull Callback cb) {
         final String text = rawText.trim();
@@ -71,22 +79,28 @@ final class MobileLiveChatSender {
                     return;
                 }
                 String pageId = MobileCommentComposer.getActivePageId();
-                String sendParams = resolveSendParams(videoId, auth, pageId);
+                String cacheKey = buildCacheKey(account, pageId, videoId);
+                String sendParams = resolveSendParams(cacheKey, videoId, auth, pageId);
                 if (TextUtils.isEmpty(sendParams)) {
                     sMain.post(() -> cb.onError("Live chat sending is unavailable on this stream.", false));
                     return;
                 }
                 int code = postMessage(sendParams, text, auth, pageId, false);
                 if (code == 401) {
+                    sSendParamsCache.remove(cacheKey);
                     String fresh = MobileCommentComposer.obtainAuthHeaderForActiveAccount(true);
                     if (!TextUtils.isEmpty(fresh)) {
                         auth = fresh;
+                        String refreshed = resolveSendParams(cacheKey, videoId, auth, pageId);
+                        if (!TextUtils.isEmpty(refreshed)) {
+                            sendParams = refreshed;
+                        }
                         code = postMessage(sendParams, text, auth, pageId, false);
                     }
                 }
                 if (code == 400 || code == 403) {
-                    sSendParamsCache.remove(videoId);
-                    String refreshed = resolveSendParams(videoId, auth, pageId);
+                    sSendParamsCache.remove(cacheKey);
+                    String refreshed = resolveSendParams(cacheKey, videoId, auth, pageId);
                     if (!TextUtils.isEmpty(refreshed)) {
                         sendParams = refreshed;
                     }
@@ -114,9 +128,14 @@ final class MobileLiveChatSender {
         });
     }
 
+    private static String buildCacheKey(@Nullable Account account, @Nullable String pageId, String videoId) {
+        String accName = account != null && account.getName() != null ? account.getName() : "";
+        return accName + "|" + (pageId != null ? pageId : "") + "|" + videoId;
+    }
+
     @Nullable
-    private static String resolveSendParams(String videoId, String auth, @Nullable String pageId) {
-        String cached = sSendParamsCache.get(videoId);
+    private static String resolveSendParams(String cacheKey, String videoId, String auth, @Nullable String pageId) {
+        String cached = sSendParamsCache.get(cacheKey);
         if (!TextUtils.isEmpty(cached)) {
             return cached;
         }
@@ -129,7 +148,7 @@ final class MobileLiveChatSender {
             }
             String direct = extractSendParamsFromBytes(nextBytes);
             if (!TextUtils.isEmpty(direct)) {
-                cacheParams(videoId, direct);
+                cacheParams(cacheKey, direct);
                 return direct;
             }
             String chatCont = extractLiveChatContinuation(nextBytes);
@@ -140,7 +159,7 @@ final class MobileLiveChatSender {
                 if (chatBytes != null && chatBytes.length > 0) {
                     String p = extractSendParamsFromBytes(chatBytes);
                     if (!TextUtils.isEmpty(p)) {
-                        cacheParams(videoId, p);
+                        cacheParams(cacheKey, p);
                         return p;
                     }
                 }
@@ -151,49 +170,71 @@ final class MobileLiveChatSender {
         return null;
     }
 
-    private static void cacheParams(String videoId, String params) {
+    private static void cacheParams(String cacheKey, String params) {
         if (sSendParamsCache.size() >= 32) {
             sSendParamsCache.clear();
         }
-        sSendParamsCache.put(videoId, params);
+        sSendParamsCache.put(cacheKey, params);
     }
 
-    /** Extracts `sendLiveChatMessageEndpoint.params` cleanly without full JSON DOM parsing. */
+    /** Extracts `sendLiveChatMessageEndpoint.params` cleanly without allocating a full UTF-16 JSON String. */
     @Nullable
     static String extractSendParamsFromBytes(@Nullable byte[] rawBytes) {
         if (rawBytes == null || rawBytes.length == 0) {
             return null;
         }
-        String s = new String(rawBytes, UTF_8);
-        int idx = s.indexOf("sendLiveChatMessageEndpoint");
+        int idx = indexOfAscii(rawBytes, "sendLiveChatMessageEndpoint");
         if (idx < 0) {
             return null;
         }
-        String slice = s.substring(idx, Math.min(s.length(), idx + 1_024));
+        int len = Math.min(rawBytes.length - idx, 1_024);
         if (TubeTubeRustBridge.isNativeLoaded()) {
-            String nativeVal = TubeTubeRustBridge.extractJsonStringField(slice.getBytes(UTF_8), "params");
+            byte[] slice = new byte[len];
+            System.arraycopy(rawBytes, idx, slice, 0, len);
+            String nativeVal = TubeTubeRustBridge.extractJsonStringField(slice, "params");
             if (!TextUtils.isEmpty(nativeVal)) {
                 return nativeVal;
             }
         }
-        return extractSimpleString(slice, "params");
+        return extractSimpleString(new String(rawBytes, idx, len, UTF_8), "params");
     }
 
     @Nullable
     private static String extractLiveChatContinuation(@NonNull byte[] nextBytes) {
-        String s = new String(nextBytes, UTF_8);
-        int idx = s.indexOf("liveChatRenderer");
+        int idx = indexOfAscii(nextBytes, "liveChatRenderer");
         if (idx < 0) {
             return null;
         }
-        String slice = s.substring(idx, Math.min(s.length(), idx + 4_096));
+        int len = Math.min(nextBytes.length - idx, 4_096);
         if (TubeTubeRustBridge.isNativeLoaded()) {
-            String nativeVal = TubeTubeRustBridge.extractJsonStringField(slice.getBytes(UTF_8), "continuation");
+            byte[] slice = new byte[len];
+            System.arraycopy(nextBytes, idx, slice, 0, len);
+            String nativeVal = TubeTubeRustBridge.extractJsonStringField(slice, "continuation");
             if (!TextUtils.isEmpty(nativeVal)) {
                 return nativeVal;
             }
         }
-        return extractSimpleString(slice, "continuation");
+        return extractSimpleString(new String(nextBytes, idx, len, UTF_8), "continuation");
+    }
+
+    private static int indexOfAscii(byte[] hay, String needle) {
+        int nLen = needle.length();
+        if (hay == null || hay.length < nLen) return -1;
+        byte first = (byte) needle.charAt(0);
+        int limit = hay.length - nLen;
+        for (int i = 0; i <= limit; i++) {
+            if (hay[i] == first) {
+                boolean match = true;
+                for (int j = 1; j < nLen; j++) {
+                    if (hay[i + j] != (byte) needle.charAt(j)) {
+                        match = false;
+                        break;
+                    }
+                }
+                if (match) return i;
+            }
+        }
+        return -1;
     }
 
     @Nullable
@@ -245,8 +286,29 @@ final class MobileLiveChatSender {
         OkHttpClient client = OkHttpManager.instance().getClient();
         try (Response resp = client.newCall(rb.build()).execute()) {
             ResponseBody body = resp.body();
-            return resp.isSuccessful() && body != null ? body.bytes() : null;
+            if (!resp.isSuccessful() || body == null) {
+                return null;
+            }
+            return readBoundedBytes(body.byteStream(), MAX_RESPONSE_BYTES);
         }
+    }
+
+    private static byte[] readBoundedBytes(InputStream is, int maxBytes) throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream(8192);
+        byte[] buf = new byte[8192];
+        int total = 0;
+        int n;
+        while ((n = is.read(buf)) > 0) {
+            int keep = Math.min(n, maxBytes - total);
+            if (keep > 0) {
+                bos.write(buf, 0, keep);
+                total += keep;
+            }
+            if (total >= maxBytes) {
+                break;
+            }
+        }
+        return bos.toByteArray();
     }
 
     private static String escapeJson(String input) {
