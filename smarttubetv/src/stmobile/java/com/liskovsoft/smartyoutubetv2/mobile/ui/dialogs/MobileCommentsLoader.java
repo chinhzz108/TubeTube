@@ -45,7 +45,16 @@ public final class MobileCommentsLoader {
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 
     private static final ExecutorService sIo = Executors.newSingleThreadExecutor();
-    private static final Handler sMain = new Handler(Looper.getMainLooper());
+    private static volatile Handler sMain;
+
+    private static Handler mainHandler() {
+        Handler h = sMain;
+        if (h == null) {
+            h = new Handler(Looper.getMainLooper());
+            sMain = h;
+        }
+        return h;
+    }
 
     public static final class LoadedPage {
         @NonNull public final List<CommentItem> items;
@@ -94,7 +103,7 @@ public final class MobileCommentsLoader {
                 }
                 final String topTok = sortTokens[0];
                 final String newestTok = sortTokens[1];
-                sMain.post(() -> cb.onBadges(badges, topTok, newestTok));
+                mainHandler().post(() -> cb.onBadges(badges, topTok, newestTok));
             } catch (Throwable t) {
                 Log.d(TAG, "fetchSortTokensAndBadges skipped: " + t.getMessage());
             }
@@ -110,10 +119,10 @@ public final class MobileCommentsLoader {
             try {
                 byte[] rawBytes = executeNextBytes("\"continuation\":\"" + MobileCommentComposer.escapeJson(continuationToken) + "\"");
                 LoadedPage page = parseCommentsPageBytes(rawBytes, topToken, newestToken);
-                sMain.post(() -> cb.onLoaded(page));
+                mainHandler().post(() -> cb.onLoaded(page));
             } catch (Throwable t) {
                 Log.w(TAG, "loadByToken failed: " + t.getMessage());
-                sMain.post(() -> cb.onError(t.getMessage() != null ? t.getMessage() : "Error"));
+                mainHandler().post(() -> cb.onError(t.getMessage() != null ? t.getMessage() : "Error"));
             }
         });
     }

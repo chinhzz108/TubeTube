@@ -54,6 +54,8 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.errors.ErrorFragmentData
 import com.liskovsoft.smartyoutubetv2.common.app.models.errors.SignInError;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoStateService;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.BrowsePresenter;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.ChannelPresenter;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SignInPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.AccountSelectionPresenter;
@@ -64,6 +66,9 @@ import com.liskovsoft.smartyoutubetv2.common.prefs.GeneralData;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.mobile.nativecore.RustFeedCache;
 import com.liskovsoft.smartyoutubetv2.mobile.nativecore.TubeTubeRustBridge;
+import com.liskovsoft.smartyoutubetv2.mobile.notifications.MobileNotificationsAdapter;
+import com.liskovsoft.smartyoutubetv2.mobile.notifications.MobileNotificationsLoader;
+import com.liskovsoft.smartyoutubetv2.mobile.notifications.MobileNotificationsParser;
 import com.liskovsoft.smartyoutubetv2.mobile.notifications.NotificationLiveRefresher;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.MobileOfflineActivity;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineDialogs;
@@ -74,6 +79,7 @@ import com.liskovsoft.smartyoutubetv2.mobile.ui.base.SwipeInterceptLinearLayout;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs.MobilePlaylistManager;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.main.AppResumeRecoveryPolicy;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.main.MobileApplication;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.MobilePlaybackFragment;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDataSaverPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileIncognitoPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileInlinePreviewPrefs;
@@ -119,6 +125,10 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
     private TextView mBtnHistoryPause;
     private View mBtnHistoryClear;
     private View mPlaylistsToolbar;
+    private View mNotificationsToolbar;
+    private TextView mNotifFilterAll;
+    private TextView mNotifFilterComments;
+    private TextView mNotifFilterUploads;
     private final List<Video> mFullHistoryVideos = new ArrayList<>();
     private String mHistoryQuery = "";
     private HorizontalScrollView mSectionStrip;
@@ -154,6 +164,12 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
     private VideoCardAdapter mGridAdapter;
     private ShelfAdapter mShelfAdapter;
     private SettingsItemAdapter mSettingsAdapter;
+    private MobileNotificationsAdapter mNotificationsAdapter;
+    @Nullable
+    private String mNotifNextToken;
+    private boolean mNotifLoadingMore;
+    private int mNotifGeneration;
+    private long mLastUnseenCheckElapsedMs;
     private boolean mProgressShowing;
     private boolean mSwipeRefreshing;
     private boolean mSectionSelected;
@@ -290,6 +306,20 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
                 });
             });
         }
+        mNotificationsToolbar = view.findViewById(R.id.notifications_toolbar);
+        mNotifFilterAll = view.findViewById(R.id.notif_filter_all);
+        mNotifFilterComments = view.findViewById(R.id.notif_filter_comments);
+        mNotifFilterUploads = view.findViewById(R.id.notif_filter_uploads);
+        if (mNotifFilterAll != null) {
+            mNotifFilterAll.setOnClickListener(v -> setNotificationFilter(MobileNotificationsParser.FILTER_ALL));
+        }
+        if (mNotifFilterComments != null) {
+            mNotifFilterComments.setOnClickListener(v -> setNotificationFilter(MobileNotificationsParser.FILTER_COMMENTS));
+        }
+        if (mNotifFilterUploads != null) {
+            mNotifFilterUploads.setOnClickListener(v -> setNotificationFilter(MobileNotificationsParser.FILTER_UPLOADS));
+        }
+        updateNotificationFilterChips(MobileNotificationsParser.FILTER_ALL);
         MediaServiceManager.instance().addAccountListener(this);
         mLastAccountTag = accountTag();
         updateAccountIcon();
@@ -380,6 +410,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
             }
         }
         updateNotificationsBadge();
+        maybeRefreshUnseenBellBadge();
         updateIncognitoBanner();
         updateHistoryPauseButton();
         final long resumeEpoch = MobileApplication.getResumeEpoch();
@@ -522,6 +553,10 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         mBtnHistoryPause = null;
         mBtnHistoryClear = null;
         mPlaylistsToolbar = null;
+        mNotificationsToolbar = null;
+        mNotifFilterAll = null;
+        mNotifFilterComments = null;
+        mNotifFilterUploads = null;
         mFullHistoryVideos.clear();
         mSectionStrip = null;
         mSectionPillsContainer = null;
@@ -531,6 +566,10 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         mGridAdapter = null;
         mCurrentGridGroup = null;
         mSettingsAdapter = null;
+        mNotificationsAdapter = null;
+        mNotifGeneration++;
+        mNotifNextToken = null;
+        mNotifLoadingMore = false;
     }
 
     @Override
@@ -580,6 +619,10 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         mCurrentGridGroup = null;
         mHistoryInvalidatedWhileActive = false;
         mGuestFallbackTried = false;
+        mNotifGeneration++;
+        mNotifNextToken = null;
+        mNotifLoadingMore = false;
+        mLastUnseenCheckElapsedMs = 0L;
     }
 
     private void updateAccountIcon() {
@@ -747,6 +790,24 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         if (mToolbarTitle != null) {
             mToolbarTitle.setText(section.getTitle());
         }
+        if (section.getId() == MediaGroup.TYPE_NOTIFICATIONS) {
+            setupNotificationsInboxView();
+            if (getContext() != null) {
+                MobileNotificationPrefs.markAllRead(getContext());
+                updateNotificationsBadge();
+                updateIncognitoBanner();
+                updateHistoryPauseButton();
+            }
+            if (changed && mContentList != null) {
+                animateSectionTransition();
+            }
+            mPresenterSyncedSectionId = section.getId();
+            if (mPresenter != null) {
+                mPresenter.cancelPendingActions();
+            }
+            loadBellNotifications(false);
+            return;
+        }
         setupContentForType(section.getType());
 
         // Tier 1 (L1 RAM): instant 0-2ms switch with preserved scroll position & zero network stall.
@@ -824,8 +885,8 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         if (section.getId() == MediaGroup.TYPE_NOTIFICATIONS && getContext() != null) {
             MobileNotificationPrefs.markAllRead(getContext());
             updateNotificationsBadge();
-        updateIncognitoBanner();
-        updateHistoryPauseButton();
+            updateIncognitoBanner();
+            updateHistoryPauseButton();
             triggerLiveNotificationsRefresh();
         }
         if (changed && mContentList != null) {
@@ -1168,6 +1229,9 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         if (group == null || mContentList == null) {
             return;
         }
+        if (mCurrentSectionId == MediaGroup.TYPE_NOTIFICATIONS && mNotificationsAdapter != null) {
+            return;
+        }
         // Drop late payloads emitted for a previously focused section.
         if (group.getSection() != null && group.getSection().getId() != mCurrentSectionId) {
             return;
@@ -1286,6 +1350,9 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
     @Override
     public void updateSection(SettingsGroup group) {
         if (group == null || mContentList == null) {
+            return;
+        }
+        if (mCurrentSectionId == MediaGroup.TYPE_NOTIFICATIONS && mNotificationsAdapter != null) {
             return;
         }
         hideEmptyMessage();
@@ -1434,6 +1501,10 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
             stopSwipeRefresh();
             return;
         }
+        if (mCurrentSectionId == MediaGroup.TYPE_NOTIFICATIONS && mNotificationsAdapter != null) {
+            loadBellNotifications(true);
+            return;
+        }
         NotificationLiveRefresher.refreshAsync(getContext(), updated -> {
             if (!isAdded()) {
                 return;
@@ -1443,9 +1514,242 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
                 mPresenter.refresh(false);
             }
             updateNotificationsBadge();
-        updateIncognitoBanner();
-        updateHistoryPauseButton();
+            updateIncognitoBanner();
+            updateHistoryPauseButton();
         });
+    }
+
+    private void maybeRefreshUnseenBellBadge() {
+        Context ctx = getContext();
+        if (ctx == null || MediaServiceManager.instance().getSelectedAccount() == null) {
+            return;
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (mLastUnseenCheckElapsedMs > 0L && (now - mLastUnseenCheckElapsedMs) < 180_000L) {
+            return;
+        }
+        mLastUnseenCheckElapsedMs = now;
+        final String expectedAccount = accountTag();
+        MobileNotificationsLoader.fetchUnseenCountAsync(unseenCount -> {
+            if (!isAdded() || getContext() == null || !expectedAccount.equals(accountTag())) {
+                return;
+            }
+            if (unseenCount > 0 && mCurrentSectionId != MediaGroup.TYPE_NOTIFICATIONS) {
+                MobileNotificationPrefs.markHasUnread(getContext());
+                updateNotificationsBadge();
+            }
+        });
+    }
+
+    private void setupNotificationsInboxView() {
+        if (mContentList == null || getContext() == null) {
+            return;
+        }
+        hideEmptyMessage();
+        mContentList.clearOnScrollListeners();
+        mContentList.setAdapter(null);
+        mShelfAdapter = null;
+        mGridAdapter = null;
+        mSettingsAdapter = null;
+        mNotifNextToken = null;
+        mNotifLoadingMore = false;
+        mNotificationsAdapter = new MobileNotificationsAdapter(
+                (item, pos) -> onBellNotificationClicked(item),
+                (item, pos) -> onBellNotificationLongClicked(item));
+        updateNotificationFilterChips(MobileNotificationsParser.FILTER_ALL);
+        mContentList.setLayoutManager(new LinearLayoutManager(getContext()));
+        mContentList.setAdapter(mNotificationsAdapter);
+        mContentList.addOnScrollListener(mNotificationsScrollListener);
+    }
+
+    private final RecyclerView.OnScrollListener mNotificationsScrollListener = new RecyclerView.OnScrollListener() {
+        @Override
+        public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+            if (dy <= 0 || mNotifLoadingMore || TextUtils.isEmpty(mNotifNextToken)
+                    || mCurrentSectionId != MediaGroup.TYPE_NOTIFICATIONS || mNotificationsAdapter == null) {
+                return;
+            }
+            RecyclerView.LayoutManager lm = recyclerView.getLayoutManager();
+            if (lm instanceof LinearLayoutManager && mNotificationsAdapter.getItemCount() > 0) {
+                int last = ((LinearLayoutManager) lm).findLastVisibleItemPosition();
+                if (last >= mNotificationsAdapter.getItemCount() - 4) {
+                    loadMoreBellNotifications();
+                }
+            }
+        }
+    };
+
+    private void loadBellNotifications(boolean isManualRefresh) {
+        Context ctx = getContext();
+        if (ctx == null || mNotificationsAdapter == null) {
+            stopSwipeRefresh();
+            return;
+        }
+        final int gen = ++mNotifGeneration;
+        mNotifNextToken = null;
+        mNotifLoadingMore = false;
+        hideEmptyMessage();
+
+        boolean signedIn = MediaServiceManager.instance().getSelectedAccount() != null;
+        if (!signedIn) {
+            mNotificationsAdapter.clear();
+            stopSwipeRefresh();
+            if (mProgressBar != null) mProgressBar.setVisibility(View.GONE);
+            showFriendlyEmptyStateIfNeeded();
+            return;
+        }
+
+        if (!isManualRefresh && mNotificationsAdapter.getTotalItemCount() == 0) {
+            List<MobileNotificationsParser.BellItem> cachedFallback = MobileNotificationsParser.adaptLocalUploads(
+                    MobileNotificationPrefs.getHistory(ctx), MobileNotificationsLoader.isVietnamese(ctx));
+            if (!cachedFallback.isEmpty()) {
+                mNotificationsAdapter.setItems(cachedFallback, false);
+            }
+        }
+        if (mProgressBar != null && !mSwipeRefreshing && mNotificationsAdapter.getItemCount() == 0) {
+            mProgressBar.setVisibility(View.VISIBLE);
+        }
+
+        MobileNotificationsLoader.loadInboxAsync(ctx, null, result -> {
+            if (!isAdded() || gen != mNotifGeneration || mCurrentSectionId != MediaGroup.TYPE_NOTIFICATIONS
+                    || mNotificationsAdapter == null) {
+                return;
+            }
+            stopSwipeRefresh();
+            if (mProgressBar != null) {
+                mProgressBar.setVisibility(View.GONE);
+            }
+            mNotifNextToken = result.nextToken;
+            if (!result.items.isEmpty()) {
+                hideEmptyMessage();
+                mNotificationsAdapter.setItems(result.items, false);
+                if (!TextUtils.isEmpty(result.markSeenToken)) {
+                    MobileNotificationsLoader.recordInteractionAsync(result.markSeenToken);
+                }
+            } else if (mNotificationsAdapter.getTotalItemCount() == 0) {
+                showFriendlyEmptyStateIfNeeded();
+            }
+            updateFilteredNotificationsEmptyState();
+            if (!result.fromYouTubeBell && getContext() != null) {
+                NotificationLiveRefresher.refreshAsync(getContext(), null);
+            }
+        });
+    }
+
+    private void loadMoreBellNotifications() {
+        Context ctx = getContext();
+        if (ctx == null || mNotificationsAdapter == null || mNotifLoadingMore
+                || TextUtils.isEmpty(mNotifNextToken)) {
+            return;
+        }
+        mNotifLoadingMore = true;
+        final String token = mNotifNextToken;
+        final int gen = mNotifGeneration;
+        MobileNotificationsLoader.loadInboxAsync(ctx, token, result -> {
+            mNotifLoadingMore = false;
+            if (!isAdded() || gen != mNotifGeneration || mCurrentSectionId != MediaGroup.TYPE_NOTIFICATIONS
+                    || mNotificationsAdapter == null) {
+                return;
+            }
+            mNotifNextToken = TextUtils.equals(token, result.nextToken) ? null : result.nextToken;
+            if (!result.items.isEmpty()) {
+                mNotificationsAdapter.setItems(result.items, true);
+            }
+        });
+    }
+
+    private void setNotificationFilter(int filterMode) {
+        if (mNotificationsAdapter == null || mCurrentSectionId != MediaGroup.TYPE_NOTIFICATIONS) {
+            return;
+        }
+        mNotificationsAdapter.setFilterMode(filterMode);
+        updateNotificationFilterChips(filterMode);
+        updateFilteredNotificationsEmptyState();
+    }
+
+    private void updateNotificationFilterChips(int activeMode) {
+        Context ctx = getContext();
+        if (ctx == null) return;
+        int activeColor = ContextCompat.getColor(ctx, R.color.brand_accent_on);
+        int idleColor = ContextCompat.getColor(ctx, R.color.mobile_text_primary);
+        TextView[] chips = { mNotifFilterAll, mNotifFilterComments, mNotifFilterUploads };
+        int[] modes = {
+                MobileNotificationsParser.FILTER_ALL,
+                MobileNotificationsParser.FILTER_COMMENTS,
+                MobileNotificationsParser.FILTER_UPLOADS
+        };
+        for (int i = 0; i < chips.length; i++) {
+            if (chips[i] == null) continue;
+            boolean sel = modes[i] == activeMode;
+            chips[i].setSelected(sel);
+            chips[i].setTextColor(sel ? activeColor : idleColor);
+        }
+    }
+
+    private void updateFilteredNotificationsEmptyState() {
+        if (mCurrentSectionId != MediaGroup.TYPE_NOTIFICATIONS || mNotificationsAdapter == null
+                || mEmptyContainer == null || mEmptyMessage == null || mEmptyButton == null) {
+            return;
+        }
+        if (mNotificationsAdapter.getItemCount() > 0) {
+            hideEmptyMessage();
+        } else if (mNotificationsAdapter.getTotalItemCount() > 0) {
+            mEmptyMessage.setText(R.string.mobile_notif_filter_empty);
+            mEmptyButton.setVisibility(View.GONE);
+            mEmptyContainer.setVisibility(View.VISIBLE);
+        } else {
+            showFriendlyEmptyStateIfNeeded();
+        }
+    }
+
+    private void onBellNotificationClicked(@NonNull MobileNotificationsParser.BellItem item) {
+        Context ctx = getContext();
+        if (ctx == null) return;
+        if (mNotificationsAdapter != null) {
+            mNotificationsAdapter.markItemRead(item.id);
+        }
+        if (!TextUtils.isEmpty(item.videoId)) {
+            if (item.isCommentOrReply()) {
+                MobilePlaybackFragment.requestOpenCommentsOnce(item.videoId);
+            }
+            PlaybackPresenter.instance(ctx).openVideo(item.videoId);
+        } else if (!TextUtils.isEmpty(item.channelId)) {
+            ChannelPresenter.instance(ctx).openChannel(item.channelId);
+        }
+    }
+
+    private void onBellNotificationLongClicked(@NonNull MobileNotificationsParser.BellItem item) {
+        Activity act = getActivity();
+        if (act == null || act.isFinishing()
+                || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && act.isDestroyed())) {
+            return;
+        }
+        List<CharSequence> labels = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        if (!TextUtils.isEmpty(item.videoId)) {
+            labels.add(getString(item.isCommentOrReply()
+                    ? R.string.mobile_notif_open_comments : R.string.mobile_notif_open_video));
+            actions.add(() -> onBellNotificationClicked(item));
+        }
+        labels.add(getString(R.string.mobile_notif_hide));
+        actions.add(() -> {
+            if (!TextUtils.isEmpty(item.hideToken)) {
+                MobileNotificationsLoader.recordInteractionAsync(item.hideToken);
+            }
+            if (mNotificationsAdapter != null) {
+                mNotificationsAdapter.removeItem(item.id);
+                updateFilteredNotificationsEmptyState();
+            }
+            Context appCtx = act.getApplicationContext();
+            Toast.makeText(appCtx, R.string.mobile_notif_hidden_toast, Toast.LENGTH_SHORT).show();
+        });
+        OfflineDialogs.builder(act)
+                .setItems(labels.toArray(new CharSequence[0]), (d, which) -> {
+                    if (which >= 0 && which < actions.size()) {
+                        actions.get(which).run();
+                    }
+                })
+                .show();
     }
 
     private static boolean isCacheableRowSection(int sectionId) {
@@ -1664,7 +1968,8 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
     public boolean isEmpty() {
         return (mGridAdapter == null || mGridAdapter.getItemCount() == 0)
                 && (mShelfAdapter == null || mShelfAdapter.getItemCount() == 0)
-                && (mSettingsAdapter == null || mSettingsAdapter.getItemCount() == 0);
+                && (mSettingsAdapter == null || mSettingsAdapter.getItemCount() == 0)
+                && (mNotificationsAdapter == null || mNotificationsAdapter.getItemCount() == 0);
     }
 
     @Override
@@ -1682,6 +1987,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         // LayoutManager/Adapter so ViewHolders from VideoCardAdapter, ShelfAdapter, and
         // SettingsItemAdapter reuse cleanly across tab switches without ever colliding.
         mContentList.setAdapter(null);
+        mNotificationsAdapter = null;
         if (type == BrowseSection.TYPE_ROW) {
             mContentList.setRecycledViewPool(mShelfOuterPool);
             mShelfAdapter = new ShelfAdapter(mShelfCardWidth, mVideoClick, mVideoLongClick,
@@ -1814,6 +2120,9 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         }
         if (mPlaylistsToolbar != null) {
             mPlaylistsToolbar.setVisibility(sectionId == MediaGroup.TYPE_USER_PLAYLISTS ? View.VISIBLE : View.GONE);
+        }
+        if (mNotificationsToolbar != null) {
+            mNotificationsToolbar.setVisibility(sectionId == MediaGroup.TYPE_NOTIFICATIONS ? View.VISIBLE : View.GONE);
         }
     }
 

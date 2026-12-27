@@ -126,6 +126,12 @@ public class NotificationPollWorker extends Worker {
 
         final long accountEpoch = MobileNotificationPrefs.currentAccountEpoch();
         try {
+            // 1. Check real YouTube Bell Notifications inbox (comment replies, hearts, mentions, bell uploads).
+            if (pollYouTubeBellInbox(context, accountEpoch)) {
+                return Result.success();
+            }
+
+            // 2. Fallback: poll the Subscriptions feed for new uploads.
             MediaGroup group = fetchSubscriptions(service.getContentService());
             if (accountEpoch != MobileNotificationPrefs.currentAccountEpoch()) {
                 Log.d(TAG, "Account switched during upload poll - discarding stale feed");
@@ -228,6 +234,54 @@ public class NotificationPollWorker extends Worker {
             Log.e(TAG, "Upload poll failed: %s", e.getMessage());
             e.printStackTrace();
             return Result.success(); // periodic; just try again next cycle
+        }
+    }
+
+    /**
+     * Polls YouTube's real Bell Notifications inbox (comment replies, mentions, creator hearts,
+     * and bell channel uploads). Returns {@code true} when YouTube's bell inbox responded with
+     * items so duplicate alerts aren't also emitted from the Subscriptions fallback poll.
+     */
+    private boolean pollYouTubeBellInbox(Context context, long accountEpoch) {
+        try {
+            MobileNotificationsLoader.InboxResult inbox = MobileNotificationsLoader.fetchInboxSync(
+                    context, null, MobileNotificationsLoader.isVietnamese(context));
+            if (!inbox.fromYouTubeBell || inbox.items.isEmpty()) {
+                return false;
+            }
+            if (accountEpoch != MobileNotificationPrefs.currentAccountEpoch()) {
+                return true;
+            }
+            LinkedHashSet<String> seen = MobileNotificationPrefs.getSeenIds(context);
+            List<String> currentKeys = new ArrayList<>(inbox.items.size());
+            for (MobileNotificationsParser.BellItem item : inbox.items) {
+                currentKeys.add("bell:" + item.id);
+            }
+            if (seen.isEmpty()) {
+                MobileNotificationPrefs.saveSeenIds(context, currentKeys, null);
+                Log.d(TAG, "Bell inbox first run - seeded %d notification(s)", currentKeys.size());
+                return true;
+            }
+            List<MobileNotificationsParser.BellItem> fresh = new ArrayList<>();
+            for (MobileNotificationsParser.BellItem item : inbox.items) {
+                String key = "bell:" + item.id;
+                if (!seen.contains(key) && item.isUnread()) {
+                    fresh.add(item);
+                }
+            }
+            if (accountEpoch != MobileNotificationPrefs.currentAccountEpoch()) {
+                return true;
+            }
+            if (!fresh.isEmpty()) {
+                Log.d(TAG, "Posting %d new YouTube Bell notification(s)", fresh.size());
+                UploadNotifier.notifyBellItems(context, fresh);
+                MobileNotificationPrefs.markHasUnread(context);
+            }
+            MobileNotificationPrefs.saveSeenIds(context, currentKeys, seen);
+            return true;
+        } catch (Throwable t) {
+            Log.d(TAG, "Bell inbox poll fallback to subscriptions: %s", t.getMessage());
+            return false;
         }
     }
 

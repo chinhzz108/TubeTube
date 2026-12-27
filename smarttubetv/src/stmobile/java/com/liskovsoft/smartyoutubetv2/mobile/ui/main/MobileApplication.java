@@ -31,6 +31,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.views.SplashView;
 import com.liskovsoft.smartyoutubetv2.common.app.views.ViewManager;
 import com.liskovsoft.smartyoutubetv2.common.app.views.WebBrowserView;
 import com.google.android.exoplayer2.audio.AudioFocusManager;
+import com.google.android.exoplayer2.audio.DefaultAudioSink;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 import com.liskovsoft.sharedutils.okhttp.OkHttpManager;
 import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
@@ -61,6 +62,7 @@ import com.liskovsoft.smartyoutubetv2.mobile.ui.miniplayer.MiniPlayerTasks;
 import com.liskovsoft.smartyoutubetv2.mobile.nativecore.TubeTubeRustBridge;
 import com.liskovsoft.smartyoutubetv2.mobile.notifications.NotificationPollWorker;
 import com.liskovsoft.smartyoutubetv2.mobile.stats.StatsReporter;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.BluetoothAudioStabilityPolicy;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.MobileAudioFxController;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.MobileLiveChatSender;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.MobilePlaybackActivity;
@@ -142,6 +144,8 @@ public class MobileApplication extends MainApplication {
     private int mHomeTaskId = -1;
     private int mStartedActivityCount;
     private boolean mBackgroundTrimmed;
+    private long mLastBackgroundTrimElapsedMs = -1L;
+    private boolean mPoTokenReleasedThisBgStay;
     private long mBackgroundedAtElapsedMs;
     private volatile long mLastBackgroundDurationMs;
 
@@ -201,7 +205,10 @@ public class MobileApplication extends MainApplication {
      * Large Object Space pages back to the kernel while TubeTube runs in background MP3 mode.
      */
     private final Runnable mBackgroundGcRunnable = () -> {
-        if (mStartedActivityCount <= 0) {
+        // Never force stop-the-world / concurrent ART GC while live background audio (especially
+        // Bluetooth A2DP) is streaming; ART reclaims freed video chunks naturally without audio glitches.
+        if (mStartedActivityCount <= 0
+                && BluetoothAudioStabilityPolicy.shouldInvokeExplicitGcInBackground(isBackgroundPlaybackActive())) {
             Runtime.getRuntime().gc();
         }
     };
@@ -225,6 +232,13 @@ public class MobileApplication extends MainApplication {
         GlobalPreferences.instance(this);
         WatchProgressPolicy.setEnhancedResumeEnabled(true);
         MobileIncognitoPrefs.syncOnStartup(this);
+        // Configure deep phone & Bluetooth A2DP/BLE AudioTrack PCM buffers (600ms-1.2s phone,
+        // 1.0s-1.6s Bluetooth) + AudioTrack dead-object auto-recovery to eliminate background stutter.
+        DefaultAudioSink.setMobileAudioBufferConfig(
+                BluetoothAudioStabilityPolicy.PHONE_AUDIO_TRACK_MIN_BUFFER_US,
+                BluetoothAudioStabilityPolicy.PHONE_AUDIO_TRACK_MAX_BUFFER_US,
+                BluetoothAudioStabilityPolicy.BLUETOOTH_AUDIO_TRACK_MIN_BUFFER_US,
+                BluetoothAudioStabilityPolicy.BLUETOOTH_AUDIO_TRACK_MAX_BUFFER_US);
         ExoPlayerInitializer.setAudioSessionHook(MobileAudioFxController.instance(this));
         VideoStateService.instance(this);
         if (GeneralData.instance(this).isProxyEnabled()) {
@@ -266,8 +280,13 @@ public class MobileApplication extends MainApplication {
                 boolean returningFromBackground = mStartedActivityCount == 0 && mBackgroundedAtElapsedMs > 0L;
                 mStartedActivityCount++;
                 mBackgroundTrimmed = false;
+                mPoTokenReleasedThisBgStay = false;
                 mMainHandler.removeCallbacks(mBackgroundTrimRunnable);
                 mMainHandler.removeCallbacks(mBackgroundGcRunnable);
+                MobileAudioFxController fx = MobileAudioFxController.instance(MobileApplication.this);
+                if (fx != null) {
+                    fx.setAppInBackground(false);
+                }
                 if (returningFromBackground) {
                     long bgMs = Math.max(0L, SystemClock.elapsedRealtime() - mBackgroundedAtElapsedMs);
                     mBackgroundedAtElapsedMs = 0L;
@@ -306,6 +325,10 @@ public class MobileApplication extends MainApplication {
                 mStartedActivityCount = Math.max(0, mStartedActivityCount - 1);
                 if (mStartedActivityCount == 0 && !activity.isChangingConfigurations()) {
                     mBackgroundedAtElapsedMs = SystemClock.elapsedRealtime();
+                    MobileAudioFxController fx = MobileAudioFxController.instance(MobileApplication.this);
+                    if (fx != null) {
+                        fx.setAppInBackground(true);
+                    }
                     // Stop foreground single-video Flash prefetching immediately on leaving the app.
                     SingleVideoDiskCache.onAppBackgrounded();
                     // Notify active player that the entire app has now left foreground so it can
@@ -671,18 +694,18 @@ public class MobileApplication extends MainApplication {
     }
 
     private void performBackgroundMemoryTrim(String reason, boolean severePressure) {
-        boolean appBackgrounded = mStartedActivityCount <= 0;
-        SectionMemoryCache.compactAllActiveToOffHeap();
-        ChannelAvatarLoader.trimMemory();
-        MobileCommentComposer.trimMemory();
-        MobileLiveChatSender.trimMemory();
-        if (appBackgrounded) {
-            TubeTubeRustBridge.settingsIndexClear();
+        final boolean appBackgrounded = mStartedActivityCount <= 0;
+        final boolean bgAudioPlaying = appBackgrounded && isBackgroundPlaybackActive();
+        long now = SystemClock.elapsedRealtime();
+        long sinceLast = mLastBackgroundTrimElapsedMs >= 0L ? (now - mLastBackgroundTrimElapsedMs) : -1L;
+        if (BluetoothAudioStabilityPolicy.shouldSkipBackgroundTrimForActiveAudio(
+                bgAudioPlaying, severePressure, sinceLast)) {
+            return;
         }
+        mLastBackgroundTrimElapsedMs = now;
         try {
-            // On normal backgrounding, halve Glide's already-capped (10 MB) memory cache so the
-            // currently visible screen's thumbnails stay warm for instant 0ms resume from Recents;
-            // under real memory pressure, drop all decoded bitmaps immediately.
+            // Keep main-thread work strictly minimal (Glide cache trim only) so ExoPlayer's main
+            // Looper, AudioFocus, and MediaSession never stall during Bluetooth audio playback.
             if (severePressure) {
                 Glide.get(this).clearMemory();
             } else {
@@ -690,26 +713,42 @@ public class MobileApplication extends MainApplication {
             }
         } catch (Throwable ignored) {
         }
-        if (appBackgrounded) {
-            boolean bgAudioPlaying = isBackgroundPlaybackActive();
-            if (!bgAudioPlaying) {
-                evictIdleSocketsAsync("bg_trim");
-            }
-            // Release hidden WebPoToken Chromium WebView while preserving cached streamingPot/visitorData.
+        if (appBackgrounded && !bgAudioPlaying && !mPoTokenReleasedThisBgStay) {
+            mPoTokenReleasedThisBgStay = true;
+            // Release hidden WebPoToken Chromium WebView only when no live audio stream is active
+            // (destroying Chromium WebView on the main thread can cause a 100-300ms pause).
             releaseIdlePoTokenWebView();
         }
-        // Trim Rust off-heap arena (tabs remain safely persisted in .ttfc on disk).
-        TubeTubeRustBridge.sectionArenaTrim(severePressure ? 128 * 1024 : 256 * 1024);
-        MobileCardAvatarPrefs.trimMemory(this, severePressure ? 250 : 500);
-        if (appBackgrounded) {
+        final int arenaCap = severePressure ? 128 * 1024 : 256 * 1024;
+        final int avatarCap = severePressure ? 250 : 500;
+        // Run off-heap Rust compaction, map trims, and idle socket eviction off the main thread.
+        sRecoveryExecutor.execute(() -> {
+            try {
+                SectionMemoryCache.compactAllActiveToOffHeap();
+                ChannelAvatarLoader.trimMemory();
+                MobileCommentComposer.trimMemory();
+                MobileLiveChatSender.trimMemory();
+                if (appBackgrounded) {
+                    TubeTubeRustBridge.settingsIndexClear();
+                }
+                if (appBackgrounded && !bgAudioPlaying) {
+                    evictIdleSocketsSync("bg_trim");
+                }
+                TubeTubeRustBridge.sectionArenaTrim(arenaCap);
+                MobileCardAvatarPrefs.trimMemory(this, avatarCap);
+                long[] arena = TubeTubeRustBridge.sectionArenaStats();
+                long[] avatars = TubeTubeRustBridge.avatarStats();
+                android.util.Log.i("TubeTubeMemory", "trim(" + reason
+                        + ") bgAudio=" + bgAudioPlaying
+                        + " rustArena=[entries=" + arena[0] + ", compB=" + arena[1] + ", rawB=" + arena[2]
+                        + "] rustAvatars=[entries=" + avatars[0] + ", bytes=" + avatars[1] + "]");
+            } catch (Throwable ignored) {
+            }
+        });
+        if (appBackgrounded && BluetoothAudioStabilityPolicy.shouldInvokeExplicitGcInBackground(bgAudioPlaying)) {
             mMainHandler.removeCallbacks(mBackgroundGcRunnable);
             mMainHandler.postDelayed(mBackgroundGcRunnable, BACKGROUND_GC_DELAY_MS);
         }
-        long[] arena = TubeTubeRustBridge.sectionArenaStats();
-        long[] avatars = TubeTubeRustBridge.avatarStats();
-        android.util.Log.i("TubeTubeMemory", "trim(" + reason
-                + ") rustArena=[entries=" + arena[0] + ", compB=" + arena[1] + ", rawB=" + arena[2]
-                + "] rustAvatars=[entries=" + avatars[0] + ", bytes=" + avatars[1] + "]");
     }
 
     /** True while ExoPlayer is alive and actively playing/buffering in the background. */

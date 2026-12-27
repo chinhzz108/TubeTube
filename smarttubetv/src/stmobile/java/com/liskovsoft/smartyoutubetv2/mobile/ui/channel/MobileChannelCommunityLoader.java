@@ -34,7 +34,16 @@ final class MobileChannelCommunityLoader {
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 
     private static final ExecutorService sIo = Executors.newSingleThreadExecutor();
-    private static final Handler sMain = new Handler(Looper.getMainLooper());
+    private static volatile Handler sMain;
+
+    private static Handler mainHandler() {
+        Handler h = sMain;
+        if (h == null) {
+            h = new Handler(Looper.getMainLooper());
+            sMain = h;
+        }
+        return h;
+    }
 
     interface Callback {
         void onLoaded(@NonNull ChannelCommunityParser.ParsedPage page);
@@ -65,14 +74,14 @@ final class MobileChannelCommunityLoader {
                     if (resp.isSuccessful() && body != null) {
                         byte[] rawBytes = readBoundedBytes(body.byteStream(), MAX_RESPONSE_BYTES);
                         ChannelCommunityParser.ParsedPage page = ChannelCommunityParser.parseBytes(rawBytes);
-                        sMain.post(() -> cb.onLoaded(page));
+                        mainHandler().post(() -> cb.onLoaded(page));
                         return;
                     }
                 }
-                sMain.post(cb::onError);
+                mainHandler().post(cb::onError);
             } catch (Throwable t) {
                 Log.d(TAG, "load community posts failed: " + t.getMessage());
-                sMain.post(cb::onError);
+                mainHandler().post(cb::onError);
             }
         });
     }

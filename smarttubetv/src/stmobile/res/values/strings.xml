@@ -448,4 +448,18 @@
     <string name="mobile_comments_loading">Loading comments…</string>
     <string name="mobile_comments_sort_unavailable">Newest comments unavailable for this video</string>
 
+    <!-- Real YouTube Bell Notifications Inbox -->
+    <string name="mobile_notif_filter_all">All</string>
+    <string name="mobile_notif_filter_comments">Comments &amp; Replies</string>
+    <string name="mobile_notif_filter_uploads">New videos</string>
+    <string name="mobile_notif_type_comment">Comment / Reply</string>
+    <string name="mobile_notif_type_upload">New video</string>
+    <string name="mobile_notif_type_live">Live</string>
+    <string name="mobile_notif_hide">Hide notification</string>
+    <string name="mobile_notif_hidden_toast">Notification hidden</string>
+    <string name="mobile_notif_open_video">Open video</string>
+    <string name="mobile_notif_open_comments">View comment</string>
+    <string name="mobile_notif_filter_empty">No notifications in this category</string>
+    <string name="mobile_notif_push_comment_title">New comment activity</string>
+
 </resources>

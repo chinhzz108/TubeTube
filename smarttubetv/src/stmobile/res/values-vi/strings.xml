@@ -93,4 +93,16 @@
     <string name="mobile_offline_playlist_fetching">Đang tải danh sách video trong playlist…</string>
     <string name="mobile_comments_loading">Đang tải bình luận…</string>
     <string name="mobile_comments_sort_unavailable">Video này không hỗ trợ sắp xếp bình luận Mới nhất</string>
+    <string name="mobile_notif_filter_all">Tất cả</string>
+    <string name="mobile_notif_filter_comments">Bình luận &amp; Trả lời</string>
+    <string name="mobile_notif_filter_uploads">Video mới</string>
+    <string name="mobile_notif_type_comment">Bình luận / Trả lời</string>
+    <string name="mobile_notif_type_upload">Video mới</string>
+    <string name="mobile_notif_type_live">Trực tiếp</string>
+    <string name="mobile_notif_hide">Ẩn thông báo này</string>
+    <string name="mobile_notif_hidden_toast">Đã ẩn thông báo</string>
+    <string name="mobile_notif_open_video">Mở video</string>
+    <string name="mobile_notif_open_comments">Xem bình luận</string>
+    <string name="mobile_notif_filter_empty">Chưa có thông báo nào trong mục này</string>
+    <string name="mobile_notif_push_comment_title">Có tương tác bình luận mới</string>
 </resources>

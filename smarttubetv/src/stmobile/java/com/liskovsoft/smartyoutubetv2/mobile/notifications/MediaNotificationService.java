@@ -59,6 +59,7 @@ public class MediaNotificationService extends Service {
     private PowerManager.WakeLock mWakeLock;
     private WifiManager.WifiLock mWifiLock;
     private boolean mLastPlaying;
+    private boolean mChannelCreated;
     private volatile boolean mInForeground;
     private volatile boolean mRebinding;
     private final Runnable mRebindTimeout = () -> {
@@ -342,12 +343,13 @@ public class MediaNotificationService extends Service {
     }
 
     private Notification createNotification() {
-        if (Build.VERSION.SDK_INT >= 26) {
+        if (Build.VERSION.SDK_INT >= 26 && !mChannelCreated) {
             NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (manager != null) {
                 NotificationChannel channel = new NotificationChannel(
                         CHANNEL_ID, getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW);
                 manager.createNotificationChannel(channel);
+                mChannelCreated = true;
             }
         }
 

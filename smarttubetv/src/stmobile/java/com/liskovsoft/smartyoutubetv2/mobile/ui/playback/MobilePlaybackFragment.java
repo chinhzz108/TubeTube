@@ -310,6 +310,30 @@ public class MobilePlaybackFragment extends PlaybackFragment {
     private FormatItem mPendingVideoRestoreFormat;
     private long mLastRestoreRetryMs;
     private final Runnable mRetryVideoRestore = this::retryPendingVideoRestore;
+    private String mPendingBgAudioReason;
+    private final Runnable mDeferredBgAudioEnter = () -> {
+        String reason = mPendingBgAudioReason;
+        mPendingBgAudioReason = null;
+        if (reason == null || !isAdded() || MobileApplication.isAppInForeground() || isInPIPMode()) {
+            return;
+        }
+        enterBackgroundAudioOnly(reason);
+    };
+    private MobileAudioRouteMonitor mAudioRouteMonitor;
+    private static volatile String sPendingOpenCommentsVideoId;
+    private static volatile long sPendingOpenCommentsAtMs;
+
+    /**
+     * One-shot hint used when the user taps a YouTube comment-reply / mention notification:
+     * opens the Comments sheet automatically once the target video loads.
+     */
+    public static void requestOpenCommentsOnce(@androidx.annotation.Nullable String videoId) {
+        if (!TextUtils.isEmpty(videoId)) {
+            sPendingOpenCommentsVideoId = videoId;
+            sPendingOpenCommentsAtMs = android.os.SystemClock.elapsedRealtime();
+        }
+    }
+
     private long mHandledResumeEpoch = MobileApplication.getResumeEpoch();
     private boolean mStreamNeedsRefreshAfterIdle;
     private final Runnable mIdleStreamRefresh = () -> {
@@ -364,8 +388,11 @@ public class MobilePlaybackFragment extends PlaybackFragment {
     public void onStart() {
         healDisabledVideoFormatPref();
         super.onStart();
+        mPendingBgAudioReason = null;
+        mChromeHandler.removeCallbacks(mDeferredBgAudioEnter);
         MobileApplication.setAppBackgroundListener(mAppBackgroundCallback);
         mNetworkResume.start();
+        ensureAudioRouteMonitorStarted();
         exitBackgroundAudioOnlyIfVisible("onStart");
         if (mSessionToken != null && isEngineInitialized() && getContext() != null) {
             // Keep the mediaPlayback foreground service healthy while in foreground so leaving the
@@ -373,6 +400,40 @@ public class MobilePlaybackFragment extends PlaybackFragment {
             MediaNotificationService.start(getContext(), mSessionToken);
         }
         SingleVideoDiskCache.onPlayerForegroundChanged(!mBackgroundAudioOnly && !MiniPlayerState.isMinimised(), "onStart");
+    }
+
+    private void ensureAudioRouteMonitorStarted() {
+        Context ctx = getContext();
+        if (ctx == null) {
+            return;
+        }
+        if (mAudioRouteMonitor == null) {
+            mAudioRouteMonitor = new MobileAudioRouteMonitor(ctx, () -> {
+                if (isEngineInitialized() && getPlayWhenReady()) {
+                    setPlayWhenReady(false);
+                }
+            });
+        }
+        mAudioRouteMonitor.start();
+    }
+
+    private void scheduleBackgroundAudioOnly(String reason, boolean screenOff) {
+        if (mBackgroundAudioOnly || !isEngineInitialized()) {
+            return;
+        }
+        mAdaptiveQuality.stop();
+        if (mAmbientMode != null) mAmbientMode.stop();
+        SingleVideoDiskCache.onBackgroundAudioOnlyChanged(true, reason);
+        long delayMs = BluetoothAudioStabilityPolicy.computeAudioOnlyEnterDelayMs(
+                screenOff, MiniPlayerState.isMinimised());
+        mChromeHandler.removeCallbacks(mDeferredBgAudioEnter);
+        if (delayMs <= 0L) {
+            mPendingBgAudioReason = null;
+            enterBackgroundAudioOnly(reason);
+        } else {
+            mPendingBgAudioReason = reason;
+            mChromeHandler.postDelayed(mDeferredBgAudioEnter, delayMs);
+        }
     }
 
     /**
@@ -405,8 +466,8 @@ public class MobilePlaybackFragment extends PlaybackFragment {
                 // User explicitly disabled Background Playback: pause Mini-Player audio on leaving the app.
                 setPlayWhenReady(false);
             }
-            enterBackgroundAudioOnly(MiniPlayerState.isMinimised()
-                    ? "mini_player_bg" : (screenOff ? "screen_off" : "background_home"));
+            scheduleBackgroundAudioOnly(MiniPlayerState.isMinimised()
+                    ? "mini_player_bg" : (screenOff ? "screen_off" : "background_home"), screenOff);
         } else if (!inPip && !MiniPlayerState.isMinimised() && !isEngineBlocked() && engineInit) {
             // App left foreground with background audio disabled or video paused: release idle engine cleanly.
             super.maybeReleasePlayer();
@@ -747,11 +808,17 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         if ((act == null || !act.isChangingConfigurations()) && isActiveView) {
             SingleVideoDiskCache.onPlayerDestroyed();
         }
+        mPendingBgAudioReason = null;
+        mChromeHandler.removeCallbacks(mDeferredBgAudioEnter);
         mBackgroundAudioOnly = false;
         mExitedBgAudioSincePause = false;
         mStreamNeedsRefreshAfterIdle = false;
         mDeferredVideoFormat = null;
         mPendingVideoRestoreFormat = null;
+        if (mAudioRouteMonitor != null) {
+            mAudioRouteMonitor.stop();
+            mAudioRouteMonitor = null;
+        }
         mNetworkResume.stop();
         mChromeHandler.removeCallbacksAndMessages(null);
         disposeAllMetadataActions();
@@ -784,6 +851,8 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         if (isInPIPMode()) {
             blockEngine(true);
         }
+        mPendingBgAudioReason = null;
+        mChromeHandler.removeCallbacks(mDeferredBgAudioEnter);
         boolean wasBgAudio = mBackgroundAudioOnly || mExitedBgAudioSincePause;
         boolean wasBgAudioActivelyPlaying = mBackgroundAudioOnly && isEngineInitialized() && isPlaying();
         mExitedBgAudioSincePause = false;
@@ -994,7 +1063,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
                 engineInit, inPip, finishing, changingConfig,
                 MiniPlayerState.isMinimised(), true, screenOff, appInForeground)
                 && (MiniPlayerState.isMinimised() || (bgSound && playWhenReady))) {
-            enterBackgroundAudioOnly(screenOff ? "screen_off" : "background_home");
+            scheduleBackgroundAudioOnly(screenOff ? "screen_off" : "background_home", screenOff);
         }
     }
 
@@ -1016,6 +1085,31 @@ public class MobilePlaybackFragment extends PlaybackFragment {
     private static ChatReceiver sLiveChatReceiver;
     private static String sLiveChatVideoId;
     private boolean mLiveChatEntry;
+
+    private void maybeAutoOpenRequestedComments(@androidx.annotation.Nullable Video video) {
+        if (video == null || TextUtils.isEmpty(video.videoId)) {
+            return;
+        }
+        String target = sPendingOpenCommentsVideoId;
+        if (target == null || !target.equals(video.videoId)) {
+            return;
+        }
+        long age = android.os.SystemClock.elapsedRealtime() - sPendingOpenCommentsAtMs;
+        sPendingOpenCommentsVideoId = null;
+        if (age > 25_000L) {
+            return;
+        }
+        final String expectedId = video.videoId;
+        mChromeHandler.postDelayed(() -> {
+            Context ctx = getContext();
+            Video cur = getVideo();
+            if (!isAdded() || !isResumed() || ctx == null || cur == null
+                    || !expectedId.equals(cur.videoId)) {
+                return;
+            }
+            PlaybackPresenter.instance(ctx).onButtonClicked(R.id.action_chat, 0);
+        }, 700L);
+    }
 
     /** Prefers the player's latest setVideo() over PlaybackPresenter.getVideo() (which updates after onNewVideo dispatch). */
     @androidx.annotation.Nullable
@@ -1493,6 +1587,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
                 MediaNotificationService.start(ctx, mSessionToken);
             }
         }
+        maybeAutoOpenRequestedComments(video);
 
         // Committed Short arrived: the exit animation parked the incoming poster at screen-centre
         // showing this video's thumbnail. Snap the live surface back to centre *underneath* the

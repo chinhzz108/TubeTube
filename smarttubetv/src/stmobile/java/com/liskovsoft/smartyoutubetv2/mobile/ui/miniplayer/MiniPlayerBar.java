@@ -110,40 +110,52 @@ public final class MiniPlayerBar {
         final float density = mActivity.getResources().getDisplayMetrics().density;
 
         mRoot.setOnTouchListener(new View.OnTouchListener() {
-            private float mDownRawX;
-            private float mDownRawY;
-            private float mOriginRawX;
-            private float mOriginRawY;
+            private float mDownX;
+            private float mDownY;
+            private float mOriginX;
+            private float mOriginY;
             private int mMode; // 0 = tap/undecided, 1 = horizontal dismiss, 2 = vertical expand
+
+            // Unscaled parent-space coordinates so gestures stay 1:1 inside scaled Freeform /
+            // Gaming Sidebar floating windows where getRawX()/getRawY() are OS-scaled.
+            private float parentX(MotionEvent ev) {
+                return ev.getX() + mRoot.getTranslationX();
+            }
+
+            private float parentY(MotionEvent ev) {
+                return ev.getY() + mRoot.getTranslationY();
+            }
 
             @Override
             public boolean onTouch(View v, MotionEvent e) {
+                float px = parentX(e);
+                float py = parentY(e);
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         resetVelocity();
                         mTouchVelocity = VelocityTracker.obtain();
-                        addRaw(e);
-                        mDownRawX = e.getRawX();
-                        mDownRawY = e.getRawY();
+                        addParentCoords(e, px, py);
+                        mDownX = px;
+                        mDownY = py;
                         mMode = 0;
                         mRoot.animate().cancel();
                         return true;
 
                     case MotionEvent.ACTION_MOVE: {
-                        addRaw(e);
-                        float dx = e.getRawX() - mDownRawX;
-                        float dy = e.getRawY() - mDownRawY;
+                        addParentCoords(e, px, py);
+                        float dx = px - mDownX;
+                        float dy = py - mDownY;
                         if (mMode == 0) {
                             if (Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy) * 1.15f) {
                                 mMode = 1;
-                                mOriginRawX = e.getRawX();
+                                mOriginX = px;
                             } else if (-dy > slop && Math.abs(dy) > Math.abs(dx) * 1.15f) {
                                 mMode = 2;
-                                mOriginRawY = e.getRawY();
+                                mOriginY = py;
                             }
                         }
                         if (mMode == 1) {
-                            float tx = e.getRawX() - mOriginRawX;
+                            float tx = px - mOriginX;
                             mRoot.setTranslationX(tx);
                             int w = Math.max(mRoot.getWidth(), 1);
                             float fade = Math.max(0.15f, 1f - Math.abs(tx) / (w * 0.65f));
@@ -151,7 +163,7 @@ public final class MiniPlayerBar {
                             return true;
                         }
                         if (mMode == 2) {
-                            float ty = e.getRawY() - mOriginRawY;
+                            float ty = py - mOriginY;
                             // Soft upward lift under thumb before expanding.
                             float lift = ty < 0f ? KakashiMotion.applyRubberBand(ty, 48f * density) : 0f;
                             mRoot.setTranslationY(lift);
@@ -165,7 +177,7 @@ public final class MiniPlayerBar {
                         float vx = 0f;
                         float vy = 0f;
                         if (mTouchVelocity != null) {
-                            addRaw(e);
+                            addParentCoords(e, px, py);
                             mTouchVelocity.computeCurrentVelocity(1000);
                             vx = mTouchVelocity.getXVelocity();
                             vy = mTouchVelocity.getYVelocity();
@@ -210,7 +222,7 @@ public final class MiniPlayerBar {
                             return true;
                         }
                         if (mMode == 2) {
-                            float rawDy = e.getRawY() - mOriginRawY;
+                            float rawDy = py - mOriginY;
                             int w = Math.max(mRoot.getWidth(), 1);
                             int action = e.getActionMasked() == MotionEvent.ACTION_UP
                                     ? SwipePhysicsPolicy.decideMiniPlayerGesture(0f, rawDy, vx, vy, w, density, false)
@@ -241,10 +253,10 @@ public final class MiniPlayerBar {
                 }
             }
 
-            private void addRaw(MotionEvent ev) {
+            private void addParentCoords(MotionEvent ev, float px, float py) {
                 if (mTouchVelocity == null) return;
                 MotionEvent copy = MotionEvent.obtain(ev);
-                copy.setLocation(ev.getRawX(), ev.getRawY());
+                copy.setLocation(px, py);
                 mTouchVelocity.addMovement(copy);
                 copy.recycle();
             }

@@ -1,8 +1,11 @@
 package com.liskovsoft.smartyoutubetv2.mobile.ui.channel;
 
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
@@ -42,6 +45,10 @@ public class ChannelTabsAdapter extends RecyclerView.Adapter<ChannelTabsAdapter.
         void onTabScrollEnd(Video lastVideo);
     }
 
+    public interface OnPostsScrollEnd {
+        void onPostsScrollEnd();
+    }
+
     private static final int VIEW_TYPE_SHELVES = 0;
     private static final int VIEW_TYPE_GRID = 1;
     private static final int VIEW_TYPE_POSTS = 2;
@@ -57,6 +64,8 @@ public class ChannelTabsAdapter extends RecyclerView.Adapter<ChannelTabsAdapter.
     private final VideoCardAdapter.OnVideoAction mClick;
     private final VideoCardAdapter.OnVideoAction mLongClick;
     private final OnTabScrollEnd mScrollEnd;
+    @Nullable
+    private OnPostsScrollEnd mPostsScrollEnd;
     private final List<TabPage> mPages = new ArrayList<>();
     private final Set<Integer> mHomeShelfIds = new HashSet<>();
     private final RecyclerView.RecycledViewPool mGridPool = new RecyclerView.RecycledViewPool();
@@ -133,6 +142,10 @@ public class ChannelTabsAdapter extends RecyclerView.Adapter<ChannelTabsAdapter.
         mLongClick = longClick;
         mScrollEnd = scrollEnd;
         setHasStableIds(true);
+    }
+
+    public void setOnPostsScrollEnd(@Nullable OnPostsScrollEnd listener) {
+        mPostsScrollEnd = listener;
     }
 
     /** Populates the canonical YouTube channel tabs (Home / Videos / [Shorts] / Live / Playlists / Posts). */
@@ -564,8 +577,27 @@ public class ChannelTabsAdapter extends RecyclerView.Adapter<ChannelTabsAdapter.
         View view = LayoutInflater.from(parent.getContext())
                 .inflate(R.layout.mobile_channel_tab_page, parent, false);
         ViewHolder holder = new ViewHolder(view, viewType);
-        if (viewType == VIEW_TYPE_SHELVES || viewType == VIEW_TYPE_POSTS) {
+        holder.grid.addOnItemTouchListener(new ChannelTabScrollGuard(
+                ViewConfiguration.get(parent.getContext()).getScaledTouchSlop(),
+                viewType == VIEW_TYPE_SHELVES));
+        if (viewType == VIEW_TYPE_SHELVES) {
             holder.grid.setLayoutManager(new LinearLayoutManager(parent.getContext(), RecyclerView.VERTICAL, false));
+        } else if (viewType == VIEW_TYPE_POSTS) {
+            holder.grid.setLayoutManager(new LinearLayoutManager(parent.getContext(), RecyclerView.VERTICAL, false));
+            holder.grid.addOnScrollListener(new RecyclerView.OnScrollListener() {
+                @Override
+                public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+                    if (dy <= 0 || mPostsScrollEnd == null) return;
+                    RecyclerView.LayoutManager lm = recyclerView.getLayoutManager();
+                    RecyclerView.Adapter<?> ad = recyclerView.getAdapter();
+                    if (lm instanceof LinearLayoutManager && ad != null && ad.getItemCount() > 0) {
+                        int last = ((LinearLayoutManager) lm).findLastVisibleItemPosition();
+                        if (last >= ad.getItemCount() - 3) {
+                            mPostsScrollEnd.onPostsScrollEnd();
+                        }
+                    }
+                }
+            });
         } else {
             holder.grid.setLayoutManager(new GridLayoutManager(parent.getContext(), mSpan));
             holder.grid.setRecycledViewPool(mGridPool);
@@ -724,6 +756,93 @@ public class ChannelTabsAdapter extends RecyclerView.Adapter<ChannelTabsAdapter.
                 last.setGroup(group);
             }
             mScrollEnd.onTabScrollEnd(last);
+        }
+    }
+
+    /**
+     * Protects vertical scrolling (and horizontal video shelves on Channel Home) from accidentally
+     * triggering {@code ViewPager2} tab switches on diagonal thumbs, while keeping intentional flat
+     * horizontal tab swipes and pull-to-refresh at the top smooth.
+     */
+    private static final class ChannelTabScrollGuard implements RecyclerView.OnItemTouchListener {
+        private final float mTouchSlop;
+        private final boolean mShelvesPage;
+        private float mDownX;
+        private float mDownY;
+        private boolean mStartedInScrollableShelf;
+        private boolean mDecided;
+
+        ChannelTabScrollGuard(int touchSlop, boolean shelvesPage) {
+            mTouchSlop = Math.max(1, touchSlop);
+            mShelvesPage = shelvesPage;
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent e) {
+            ViewParent parent = rv.getParent();
+            if (parent == null) {
+                return false;
+            }
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    mDownX = e.getX();
+                    mDownY = e.getY();
+                    mDecided = false;
+                    mStartedInScrollableShelf = mShelvesPage && isInsideScrollableShelf(rv, mDownX, mDownY);
+                    parent.requestDisallowInterceptTouchEvent(true);
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (!mDecided) {
+                        float dx = e.getX() - mDownX;
+                        float dy = e.getY() - mDownY;
+                        if (ChannelSwipeGuardPolicy.shouldReleaseForPullToRefresh(
+                                dx, dy, mTouchSlop, rv.canScrollVertically(-1))) {
+                            mDecided = true;
+                            parent.requestDisallowInterceptTouchEvent(false);
+                        } else if (ChannelSwipeGuardPolicy.shouldAllowPagerHorizontalSwipe(
+                                dx, dy, mTouchSlop, mStartedInScrollableShelf)) {
+                            mDecided = true;
+                            parent.requestDisallowInterceptTouchEvent(false);
+                        } else if (ChannelSwipeGuardPolicy.shouldLockVerticalScroll(dx, dy, mTouchSlop)) {
+                            mDecided = true;
+                            parent.requestDisallowInterceptTouchEvent(true);
+                        }
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    mDecided = false;
+                    mStartedInScrollableShelf = false;
+                    break;
+                default:
+                    break;
+            }
+            return false;
+        }
+
+        private static boolean isInsideScrollableShelf(RecyclerView outer, float x, float y) {
+            View child = outer.findChildViewUnder(x, y);
+            if (child == null) {
+                return false;
+            }
+            View inner = child.findViewById(R.id.shelf_list);
+            if (!(inner instanceof RecyclerView)) {
+                return false;
+            }
+            RecyclerView shelfRv = (RecyclerView) inner;
+            if (!shelfRv.canScrollHorizontally(-1) && !shelfRv.canScrollHorizontally(1)) {
+                return false;
+            }
+            float localY = y - child.getTop();
+            return localY >= shelfRv.getTop() && localY <= shelfRv.getBottom();
+        }
+
+        @Override
+        public void onTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent e) {
+        }
+
+        @Override
+        public void onRequestDisallowInterceptTouchEvent(boolean disallowIntercept) {
         }
     }
 }

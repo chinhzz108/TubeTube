@@ -221,6 +221,42 @@ public final class DefaultAudioSink implements AudioSink {
   private static final int START_NEED_SYNC = 2;
 
   /**
+   * Opt-in mobile AudioTrack buffer & Bluetooth recovery hooks (all disabled by default so Android TV
+   * keeps exact upstream ExoPlayer 2.10 behavior).
+   */
+  private static final int ERROR_DEAD_OBJECT_CODE = -6; // AudioTrack.ERROR_DEAD_OBJECT (API 24+)
+  private static final int MAX_DEAD_OBJECT_RECOVERIES = 3;
+  private static volatile long sMobileMinBufferDurationUs = 0L;
+  private static volatile long sMobileMaxBufferDurationUs = 0L;
+  private static volatile long sBluetoothMinBufferDurationUs = 0L;
+  private static volatile long sBluetoothMaxBufferDurationUs = 0L;
+  private static volatile boolean sBluetoothRoutingActive = false;
+  private static volatile boolean sMobileDeadObjectRecoveryEnabled = false;
+
+  /** Configures deeper PCM AudioTrack ring buffers for phone and Bluetooth A2DP/BLE playback. */
+  public static void setMobileAudioBufferConfig(
+      long phoneMinBufferUs,
+      long phoneMaxBufferUs,
+      long bluetoothMinBufferUs,
+      long bluetoothMaxBufferUs) {
+    sMobileMinBufferDurationUs = Math.max(0L, phoneMinBufferUs);
+    sMobileMaxBufferDurationUs = Math.max(sMobileMinBufferDurationUs, phoneMaxBufferUs);
+    sBluetoothMinBufferDurationUs = Math.max(0L, bluetoothMinBufferUs);
+    sBluetoothMaxBufferDurationUs = Math.max(sBluetoothMinBufferDurationUs, bluetoothMaxBufferUs);
+    sMobileDeadObjectRecoveryEnabled =
+        sMobileMinBufferDurationUs > 0L || sBluetoothMinBufferDurationUs > 0L;
+  }
+
+  /** Updates whether audio output is currently routed to a Bluetooth A2DP / BLE Audio device. */
+  public static void setBluetoothRoutingActive(boolean active) {
+    sBluetoothRoutingActive = active;
+  }
+
+  /* package */ static boolean isMobileAudioHardeningEnabled() {
+    return sMobileDeadObjectRecoveryEnabled;
+  }
+
+  /**
    * Whether to enable a workaround for an issue where an audio effect does not keep its session
    * active across releasing/initializing a new audio track, on platform builds where
    * {@link Util#SDK_INT} &lt; 21.
@@ -290,6 +326,7 @@ public final class DefaultAudioSink implements AudioSink {
   private AuxEffectInfo auxEffectInfo;
   private boolean tunneling;
   private long lastFeedElapsedRealtimeMs;
+  private int consecutiveDeadObjectRecoveries;
   // AMZN_CHANGE_BEGIN
   private final Logger log = new Logger(Logger.Module.Audio, TAG);
   private final boolean DBG = log.allowDebug();
@@ -820,7 +857,21 @@ public final class DefaultAudioSink implements AudioSink {
     lastFeedElapsedRealtimeMs = SystemClock.elapsedRealtime();
 
     if (bytesWritten < 0) {
+      if (sMobileDeadObjectRecoveryEnabled
+          && (bytesWritten == ERROR_DEAD_OBJECT_CODE
+              || bytesWritten == AudioTrack.ERROR_INVALID_OPERATION)
+          && consecutiveDeadObjectRecoveries < MAX_DEAD_OBJECT_RECOVERIES) {
+        consecutiveDeadObjectRecoveries++;
+        Log.w(TAG, "Recovering dead AudioTrack after route change (err=" + bytesWritten
+            + ", attempt=" + consecutiveDeadObjectRecoveries + ")");
+        flush();
+        return;
+      }
       throw new WriteException(bytesWritten);
+    }
+
+    if (bytesWritten > 0) {
+      consecutiveDeadObjectRecoveries = 0;
     }
 
     if (configuration.isInputPcm) {
@@ -1561,13 +1612,22 @@ public final class DefaultAudioSink implements AudioSink {
         int minBufferSize =
             AudioTrack.getMinBufferSize(outputSampleRate, outputChannelConfig, outputEncoding);
         Assertions.checkState(minBufferSize != ERROR_BAD_VALUE);
+        long minDurationUs = MIN_BUFFER_DURATION_US;
+        long maxDurationUs = MAX_BUFFER_DURATION_US;
+        if (sBluetoothRoutingActive && sBluetoothMinBufferDurationUs > 0L) {
+          minDurationUs = sBluetoothMinBufferDurationUs;
+          maxDurationUs = Math.max(minDurationUs, sBluetoothMaxBufferDurationUs);
+        } else if (sMobileMinBufferDurationUs > 0L) {
+          minDurationUs = sMobileMinBufferDurationUs;
+          maxDurationUs = Math.max(minDurationUs, sMobileMaxBufferDurationUs);
+        }
         int multipliedBufferSize = minBufferSize * BUFFER_MULTIPLICATION_FACTOR;
         int minAppBufferSize =
-            (int) durationUsToFrames(MIN_BUFFER_DURATION_US) * outputPcmFrameSize;
+            (int) durationUsToFrames(minDurationUs) * outputPcmFrameSize;
         int maxAppBufferSize =
             (int)
                 Math.max(
-                    minBufferSize, durationUsToFrames(MAX_BUFFER_DURATION_US) * outputPcmFrameSize);
+                    minBufferSize, durationUsToFrames(maxDurationUs) * outputPcmFrameSize);
         return Util.constrainValue(multipliedBufferSize, minAppBufferSize, maxAppBufferSize);
       } else {
         int rate = getMaximumEncodedRateBytesPerSecond(outputEncoding);

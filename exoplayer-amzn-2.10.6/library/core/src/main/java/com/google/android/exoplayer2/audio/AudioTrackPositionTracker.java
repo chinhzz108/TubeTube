@@ -640,7 +640,7 @@ import java.lang.reflect.Method;
       }
     }
 
-    if (Util.SDK_INT <= 29) {
+    if (Util.SDK_INT <= 29 || DefaultAudioSink.isMobileAudioHardeningEnabled()) {
       if (rawPlaybackHeadPosition == 0
           && lastRawPlaybackHeadPosition > 0
           && state == PLAYSTATE_PLAYING) {

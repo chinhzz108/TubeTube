@@ -83,6 +83,12 @@ public final class MobileNotificationPrefs {
         return prefs(context).getBoolean(KEY_UNREAD, false);
     }
 
+    public static void markHasUnread(Context context) {
+        if (context != null && !hasUnread(context)) {
+            prefs(context).edit().putBoolean(KEY_UNREAD, true).apply();
+        }
+    }
+
     public static void markAllRead(Context context) {
         if (hasUnread(context)) {
             prefs(context).edit().putBoolean(KEY_UNREAD, false).apply();

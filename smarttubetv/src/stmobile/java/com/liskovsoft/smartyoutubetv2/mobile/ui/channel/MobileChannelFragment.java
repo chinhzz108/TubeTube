@@ -123,6 +123,9 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
     private final SparseArray<Disposable> mTabFetchActions = new SparseArray<>();
     private Disposable mSortOptionsAction;
     private Disposable mSortAction;
+    @Nullable
+    private String mPostsNextToken;
+    private boolean mPostsLoadingMore;
 
     @Nullable
     @Override
@@ -172,6 +175,7 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
                         mPresenter.onScrollEnd(last);
                     }
                 });
+        mTabsAdapter.setOnPostsScrollEnd(this::loadMoreCommunityPosts);
         mPager.setAdapter(mTabsAdapter);
 
         // TabLayoutMediator observes the adapter so tabs stay synced when Search inserts/removes.
@@ -385,7 +389,11 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
     }
 
     private void showBellDialog() {
-        if (mNotificationStates == null || mNotificationStates.isEmpty() || getContext() == null) {
+        android.app.Activity act = getActivity();
+        if (mNotificationStates == null || mNotificationStates.isEmpty() || act == null
+                || act.isFinishing()
+                || (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.JELLY_BEAN_MR1
+                        && act.isDestroyed())) {
             return;
         }
         String[] titles = new String[mNotificationStates.size()];
@@ -398,9 +406,10 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
             }
         }
         final int[] selected = {checkedItem};
-        final Context appCtx = getContext().getApplicationContext();
+        final Context appCtx = act.getApplicationContext();
         final String failedMsg = getString(R.string.mobile_notifications_update_failed);
-        new AlertDialog.Builder(getContext())
+        OfflineDialogs.builder(act)
+                .setTitle(R.string.notification_bell)
                 .setSingleChoiceItems(titles, checkedItem, (dialog, which) -> selected[0] = which)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
                     if (selected[0] >= 0 && selected[0] < mNotificationStates.size()) {
@@ -820,17 +829,21 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
             }
             mFetchedTabs.add(tabType);
             mTabsAdapter.setTabLoading(tabType, true);
+            mPostsNextToken = null;
+            mPostsLoadingMore = false;
             final int gen = mChannelGeneration;
             MobileChannelCommunityLoader.load(channelId, null, new MobileChannelCommunityLoader.Callback() {
                 @Override
                 public void onLoaded(@NonNull ChannelCommunityParser.ParsedPage page) {
                     if (!isAdded() || mTabsAdapter == null || gen != mChannelGeneration) return;
+                    mPostsNextToken = page.nextToken;
                     mTabsAdapter.setCommunityPosts(page.posts, false);
                 }
 
                 @Override
                 public void onError() {
                     if (!isAdded() || mTabsAdapter == null || gen != mChannelGeneration) return;
+                    mPostsNextToken = null;
                     mTabsAdapter.markTabEmpty(ChannelTabsPolicy.TAB_POSTS);
                 }
             });
@@ -885,6 +898,36 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
                 error -> finishLazyTabFetch(tabType, gen),
                 () -> finishLazyTabFetch(tabType, gen));
         mTabFetchActions.put(tabType, action);
+    }
+
+    private void loadMoreCommunityPosts() {
+        if (!isAdded() || mTabsAdapter == null || mPresenter == null
+                || mPostsLoadingMore || TextUtils.isEmpty(mPostsNextToken)) {
+            return;
+        }
+        String channelId = mPresenter.getChannelId();
+        if (TextUtils.isEmpty(channelId)) {
+            return;
+        }
+        mPostsLoadingMore = true;
+        final String token = mPostsNextToken;
+        final int gen = mChannelGeneration;
+        MobileChannelCommunityLoader.load(channelId, token, new MobileChannelCommunityLoader.Callback() {
+            @Override
+            public void onLoaded(@NonNull ChannelCommunityParser.ParsedPage page) {
+                mPostsLoadingMore = false;
+                if (!isAdded() || mTabsAdapter == null || gen != mChannelGeneration) return;
+                mPostsNextToken = TextUtils.equals(token, page.nextToken) ? null : page.nextToken;
+                if (!page.posts.isEmpty()) {
+                    mTabsAdapter.setCommunityPosts(page.posts, true);
+                }
+            }
+
+            @Override
+            public void onError() {
+                mPostsLoadingMore = false;
+            }
+        });
     }
 
     private void finishLazyTabFetch(int tabType, int gen) {
@@ -946,6 +989,8 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
         mSortOptionsAction = null;
         mSortAction = null;
         mFetchedTabs.clear();
+        mPostsNextToken = null;
+        mPostsLoadingMore = false;
         mFirstPlainVideoGroup = null;
         mInitialLoadFinished = false;
         mStandardTabsActive = false;

@@ -40,6 +40,73 @@ public final class UploadNotifier {
 
     private UploadNotifier() {}
 
+    /** Post grouped notifications for real YouTube Bell Inbox items (comment replies, mentions, bell uploads). */
+    public static void notifyBellItems(Context context, List<MobileNotificationsParser.BellItem> items) {
+        if (context == null || items == null || items.isEmpty()) {
+            return;
+        }
+        ensureChannel(context);
+        NotificationManagerCompat manager = NotificationManagerCompat.from(context);
+
+        List<MobileNotificationsParser.BellItem> valid = new ArrayList<>();
+        List<CharSequence> lines = new ArrayList<>();
+        for (MobileNotificationsParser.BellItem item : items) {
+            if (item == null || TextUtils.isEmpty(item.message)) {
+                continue;
+            }
+            valid.add(item);
+            lines.add(item.message);
+        }
+        int posted = valid.size();
+        if (posted == 0) {
+            return;
+        }
+
+        boolean postChildren = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N || posted == 1;
+        if (postChildren) {
+            for (MobileNotificationsParser.BellItem item : valid) {
+                String title = item.isCommentOrReply()
+                        ? context.getString(R.string.mobile_notif_push_comment_title)
+                        : (item.isLive()
+                                ? context.getString(R.string.mobile_notif_type_live)
+                                : context.getString(R.string.mobile_uploads_new_video));
+                int id = notificationId(item.id);
+                PendingIntent pi = !TextUtils.isEmpty(item.videoId)
+                        ? videoIntent(context, item.videoId, id)
+                        : appIntent(context);
+                NotificationCompat.Builder b = new NotificationCompat.Builder(context, CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_notification_small)
+                        .setContentTitle(title)
+                        .setContentText(item.message)
+                        .setStyle(new NotificationCompat.BigTextStyle().bigText(item.message))
+                        .setAutoCancel(true)
+                        .setContentIntent(pi);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && posted > 1) {
+                    b.setGroup(GROUP_KEY);
+                }
+                safeNotify(manager, id, b.build());
+            }
+        }
+
+        if (posted > 1) {
+            NotificationCompat.InboxStyle style = new NotificationCompat.InboxStyle();
+            for (CharSequence line : lines) {
+                style.addLine(line);
+            }
+            NotificationCompat.Builder summary = new NotificationCompat.Builder(context, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_notification_small)
+                    .setContentTitle(context.getString(R.string.header_notifications))
+                    .setContentText(context.getResources().getQuantityString(R.plurals.mobile_uploads_summary_text, posted, posted))
+                    .setStyle(style)
+                    .setAutoCancel(true)
+                    .setContentIntent(appIntent(context));
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                summary.setGroup(GROUP_KEY).setGroupSummary(true);
+            }
+            safeNotify(manager, SUMMARY_ID, summary.build());
+        }
+    }
+
     /** Post a grouped notification for {@code newItems}. No-op on empty input. */
     public static void notifyNewUploads(Context context, List<MediaItem> newItems) {
         if (newItems == null || newItems.isEmpty()) {

@@ -876,6 +876,22 @@ public final class TubeTubeRustBridge {
         return nativeParseCommunityPostsJson(utf8Json);
     }
 
+    /** Zero-DOM Rust streaming parser for YouTube Bell Notifications JSON (`TTNF` v1 flat buffer). */
+    public static byte[] parseNotificationsJson(byte[] utf8Json) {
+        if (!sNativeLoaded || utf8Json == null || utf8Json.length == 0) {
+            return null;
+        }
+        return nativeParseNotificationsJson(utf8Json);
+    }
+
+    /** Zero-DOM Rust extractor for YouTube `/notification/get_unseen_count` (`-1` if absent). */
+    public static int parseUnseenNotificationCount(byte[] utf8Json) {
+        if (!sNativeLoaded || utf8Json == null || utf8Json.length == 0) {
+            return -1;
+        }
+        return nativeParseUnseenNotificationCount(utf8Json);
+    }
+
     private static int[] filterFoldedIndicesJava(byte[] packed, String query) {
         int count = getIntLE(packed, 0);
         if (count <= 0 || count > (packed.length - 4) / 4) {
@@ -2138,4 +2154,6 @@ public final class TubeTubeRustBridge {
     private static native byte[] nativeExtractCommentSortTokens(byte[] utf8Json);
     private static native byte[] nativeParseCommentsPageJson(byte[] utf8Json);
     private static native byte[] nativeParseCommunityPostsJson(byte[] utf8Json);
+    private static native byte[] nativeParseNotificationsJson(byte[] utf8Json);
+    private static native int nativeParseUnseenNotificationCount(byte[] utf8Json);
 }

@@ -27,6 +27,8 @@ public final class MobileAudioFxController implements ExoPlayerInitializer.Audio
     private final Context mAppContext;
     private java.lang.ref.WeakReference<SimpleExoPlayer> mActivePlayer;
     private int mSessionId = 0;
+    private boolean mBluetoothOutputActive;
+    private boolean mAppInBackground;
     private Equalizer mEqualizer;
     private DynamicsProcessing mDynamics;
     private LoudnessEnhancer mLegacyStable;
@@ -44,6 +46,28 @@ public final class MobileAudioFxController implements ExoPlayerInitializer.Audio
 
     public synchronized boolean hasActiveSession() {
         return mSessionId > 0;
+    }
+
+    /** Updates whether audio output is routed over Bluetooth A2DP / BLE Audio. */
+    public synchronized void setBluetoothOutputActive(boolean active) {
+        if (mBluetoothOutputActive == active) {
+            return;
+        }
+        mBluetoothOutputActive = active;
+        if (mSessionId > 0 && MobileAudioFxPrefs.isStableVolumeEnabled(mAppContext)) {
+            applyStableVolumeLocked();
+        }
+    }
+
+    /** Updates whether the app is currently in background so heavy BT DSP can switch to lightweight mode. */
+    public synchronized void setAppInBackground(boolean inBackground) {
+        if (mAppInBackground == inBackground) {
+            return;
+        }
+        mAppInBackground = inBackground;
+        if (mSessionId > 0 && mBluetoothOutputActive && MobileAudioFxPrefs.isStableVolumeEnabled(mAppContext)) {
+            applyStableVolumeLocked();
+        }
     }
 
     @Override
@@ -116,7 +140,17 @@ public final class MobileAudioFxController implements ExoPlayerInitializer.Audio
             releaseStableLocked();
             return;
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        boolean preferLightweight = BluetoothAudioStabilityPolicy.shouldPreferLightweightStableVolume(
+                mBluetoothOutputActive, mAppInBackground);
+        if (preferLightweight && mDynamics != null) {
+            // Release heavy multi-band DynamicsProcessing when backgrounded on Bluetooth A2DP
+            // so AudioFlinger never misses BT packet deadlines under background CPU scheduling.
+            releaseDynamicsOnlyLocked();
+        }
+        if (!preferLightweight && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            if (mLegacyStable != null) {
+                releaseLegacyStableOnlyLocked();
+            }
             for (int attempt = 0; attempt < 2; attempt++) {
                 try {
                     if (mDynamics == null) {
@@ -205,7 +239,7 @@ public final class MobileAudioFxController implements ExoPlayerInitializer.Audio
         }
     }
 
-    private void releaseStableLocked() {
+    private void releaseDynamicsOnlyLocked() {
         if (mDynamics != null) {
             try {
                 mDynamics.setEnabled(false);
@@ -213,6 +247,9 @@ public final class MobileAudioFxController implements ExoPlayerInitializer.Audio
             } catch (Throwable ignored) {}
             mDynamics = null;
         }
+    }
+
+    private void releaseLegacyStableOnlyLocked() {
         if (mLegacyStable != null) {
             try {
                 mLegacyStable.setEnabled(false);
@@ -220,6 +257,11 @@ public final class MobileAudioFxController implements ExoPlayerInitializer.Audio
             } catch (Throwable ignored) {}
             mLegacyStable = null;
         }
+    }
+
+    private void releaseStableLocked() {
+        releaseDynamicsOnlyLocked();
+        releaseLegacyStableOnlyLocked();
     }
 
     private void releaseEqualizerLocked() {

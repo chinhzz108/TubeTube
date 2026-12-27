@@ -16,6 +16,7 @@ pub mod community_json;
 pub mod github_json;
 pub mod json_scan;
 pub mod notif_store;
+pub mod notifications_json;
 pub mod offheap;
 pub mod offline_store;
 pub mod player_json;
@@ -29,7 +30,7 @@ use jni::objects::{JBooleanArray, JByteArray, JClass, JIntArray, JLongArray, JOb
 use jni::sys::{jboolean, jbyteArray, jfloat, jint, jintArray, jlong, jlongArray, jstring};
 use jni::JNIEnv;
 
-pub const CORE_VERSION: &str = "tubetube-rust-0.8.0";
+pub const CORE_VERSION: &str = "tubetube-rust-0.9.0";
 
 // Rich-link entity types shared with TubeTubeRustBridge.java
 pub const LINK_TYPE_URL: i32 = 1;
@@ -3110,6 +3111,57 @@ pub extern "system" fn Java_com_liskovsoft_smartyoutubetv2_mobile_nativecore_Tub
         }
     }))
     .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_liskovsoft_smartyoutubetv2_mobile_nativecore_TubeTubeRustBridge_nativeParseNotificationsJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    utf8_json: JByteArray,
+) -> jbyteArray {
+    if utf8_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        let bytes = match env.convert_byte_array(&utf8_json) {
+            Ok(v) => v,
+            Err(_) => {
+                clear_pending_exception(&mut env);
+                return std::ptr::null_mut();
+            }
+        };
+        let flat = notifications_json::parse_notifications_flat(&bytes);
+        match env.byte_array_from_slice(&flat) {
+            Ok(arr) => arr.into_raw(),
+            Err(_) => {
+                clear_pending_exception(&mut env);
+                std::ptr::null_mut()
+            }
+        }
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_liskovsoft_smartyoutubetv2_mobile_nativecore_TubeTubeRustBridge_nativeParseUnseenNotificationCount(
+    mut env: JNIEnv,
+    _class: JClass,
+    utf8_json: JByteArray,
+) -> jint {
+    if utf8_json.is_null() {
+        return -1;
+    }
+    panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        let bytes = match env.convert_byte_array(&utf8_json) {
+            Ok(v) => v,
+            Err(_) => {
+                clear_pending_exception(&mut env);
+                return -1;
+            }
+        };
+        notifications_json::parse_unseen_count(&bytes)
+    }))
+    .unwrap_or(-1)
 }
 
 fn clear_pending_exception(env: &mut JNIEnv) {

@@ -3,8 +3,11 @@ package com.liskovsoft.smartyoutubetv2.mobile.ui.browse;
 import android.os.Parcelable;
 import android.util.SparseArray;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -14,6 +17,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.mobile.nativecore.TubeTubeRustBridge;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.channel.ChannelSwipeGuardPolicy;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 
 import java.util.ArrayList;
@@ -242,6 +246,8 @@ public class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.ViewHolder> 
         holder.list.setRecycledViewPool(mPool);
         holder.list.setItemViewCacheSize(2);
         holder.list.setNestedScrollingEnabled(false);
+        holder.list.addOnItemTouchListener(new NestedShelfTouchGuard(
+                ViewConfiguration.get(parent.getContext()).getScaledTouchSlop()));
         if (mScrollEnd != null) {
             holder.scrollEndListener = new HorizontalScrollEndListener(holder);
             holder.list.addOnScrollListener(holder.scrollEndListener);
@@ -369,6 +375,71 @@ public class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.ViewHolder> 
                 last.setGroup(group);
             }
             mScrollEnd.onShelfScrollEnd(last);
+        }
+    }
+
+    /**
+     * Prevents parent {@code ViewPager2} (Channel screen) or {@code SwipeRefreshLayout} from
+     * stealing horizontal shelf drags — scrolling videos inside a Channel Home shelf stays
+     * locked to that shelf instead of accidentally swiping over to the Videos tab.
+     */
+    private static final class NestedShelfTouchGuard implements RecyclerView.OnItemTouchListener {
+        private final float mTouchSlop;
+        private float mDownX;
+        private float mDownY;
+        private boolean mScrollable;
+        private int mDecision = ChannelSwipeGuardPolicy.ACTION_UNDECIDED;
+
+        NestedShelfTouchGuard(int touchSlop) {
+            mTouchSlop = Math.max(1, touchSlop);
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent e) {
+            ViewParent parent = rv.getParent();
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    mDownX = e.getX();
+                    mDownY = e.getY();
+                    mScrollable = rv.canScrollHorizontally(-1) || rv.canScrollHorizontally(1);
+                    mDecision = ChannelSwipeGuardPolicy.ACTION_UNDECIDED;
+                    if (mScrollable && parent != null) {
+                        parent.requestDisallowInterceptTouchEvent(true);
+                    }
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (!mScrollable || parent == null) {
+                        break;
+                    }
+                    if (mDecision == ChannelSwipeGuardPolicy.ACTION_UNDECIDED) {
+                        int action = ChannelSwipeGuardPolicy.classifyShelfDrag(
+                                e.getX() - mDownX, e.getY() - mDownY, mTouchSlop, true);
+                        if (action != ChannelSwipeGuardPolicy.ACTION_UNDECIDED) {
+                            mDecision = action;
+                            parent.requestDisallowInterceptTouchEvent(
+                                    action == ChannelSwipeGuardPolicy.ACTION_LOCK_SHELF);
+                        }
+                    } else if (mDecision == ChannelSwipeGuardPolicy.ACTION_LOCK_SHELF) {
+                        parent.requestDisallowInterceptTouchEvent(true);
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    mDecision = ChannelSwipeGuardPolicy.ACTION_UNDECIDED;
+                    mScrollable = false;
+                    break;
+                default:
+                    break;
+            }
+            return false;
+        }
+
+        @Override
+        public void onTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent e) {
+        }
+
+        @Override
+        public void onRequestDisallowInterceptTouchEvent(boolean disallowIntercept) {
         }
     }
 }

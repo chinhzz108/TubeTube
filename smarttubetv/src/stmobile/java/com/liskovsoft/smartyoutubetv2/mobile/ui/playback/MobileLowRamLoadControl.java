@@ -30,9 +30,9 @@ import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData;
 public final class MobileLowRamLoadControl extends DefaultLoadControl {
     private static final String TAG = "TubeTubeDiskBuf";
 
-    static final int VOD_MIN_BUFFER_AUDIO_MS = 18_000;
+    static final int VOD_MIN_BUFFER_AUDIO_MS = 30_000;
     static final int VOD_MIN_BUFFER_VIDEO_MS = 16_000;
-    static final int VOD_MAX_BUFFER_MS = 28_000;
+    static final int VOD_MAX_BUFFER_MS = 45_000;
     static final int VOD_BUFFER_FOR_PLAYBACK_MS = 500;
     static final int VOD_BUFFER_AFTER_REBUFFER_MS = 1_500;
     // Keep RAM back-buffer lean (6s / 4s) so high-bitrate 1080p60/1440p60 streams leave ample
@@ -230,6 +230,14 @@ public final class MobileLowRamLoadControl extends DefaultLoadControl {
             }
         }
         if (shouldPauseForCellularDataSaver(bufferedDurationUs, playbackSpeed, mIsLowBufferMode, sMeteredDataSaverActive)) {
+            // Audio-only streams use ~16 KB/s (< 500 KB for 30s): allow deeper audio runway up to
+            // the 3.5 MB target so background Bluetooth listening stays uninterrupted on 4G/5G.
+            if (!mHadVideo && mLastTargetBufferBytes > 0 && totalAllocated < mLastTargetBufferBytes) {
+                long audioCapUs = C.msToUs(BluetoothAudioStabilityPolicy.computeAudioOnlyMaxBufferMs(true));
+                if (bufferedDurationUs < audioCapUs) {
+                    return true;
+                }
+            }
             return false;
         }
         return super.shouldContinueLoading(bufferedDurationUs, playbackSpeed);
