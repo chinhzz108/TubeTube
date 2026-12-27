@@ -357,24 +357,47 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
             return;
         }
 
+        if (!com.liskovsoft.youtubeapi.service.YouTubeSignInService.instance().isSigned()) {
+            MessageHelpers.showMessage(getContext(), R.string.mobile_empty_signin_cta);
+            com.liskovsoft.smartyoutubetv2.common.app.presenters.SignInPresenter.instance(getContext()).start();
+            return;
+        }
+
         RxHelper.disposeActions(mSubscribeAction);
 
-        Observable<Void> observable = mSubscribed
-                ? mItemService.unsubscribeObserve(channelId) : mItemService.subscribeObserve(channelId);
-        mSubscribeAction = RxHelper.execute(observable);
-
-        mSubscribed = !mSubscribed;
+        final boolean prevSubscribed = mSubscribed;
+        final boolean nextSubscribed = !prevSubscribed;
+        mSubscribed = nextSubscribed;
         mUserToggledSubscribe = true;
 
         Video channel = mPresenter.getChannel();
         if (channel != null) {
-            channel.isSubscribed = mSubscribed;
+            channel.isSubscribed = nextSubscribed;
         }
 
         updateSubscribeButton();
         updateBellButton();
-        MessageHelpers.showMessage(getContext(), getString(
-                mSubscribed ? R.string.subscribed_to_channel : R.string.unsubscribed_from_channel));
+
+        Observable<Void> observable = prevSubscribed
+                ? mItemService.unsubscribeObserve(channelId) : mItemService.subscribeObserve(channelId);
+        mSubscribeAction = RxHelper.execute(
+                observable,
+                err -> {
+                    if (!isAdded()) return;
+                    mSubscribed = prevSubscribed;
+                    Video c = mPresenter != null ? mPresenter.getChannel() : null;
+                    if (c != null) {
+                        c.isSubscribed = prevSubscribed;
+                    }
+                    updateSubscribeButton();
+                    updateBellButton();
+                    MessageHelpers.showMessage(getContext(), R.string.mobile_playlist_action_failed);
+                },
+                () -> {
+                    if (!isAdded()) return;
+                    MessageHelpers.showMessage(getContext(), getString(
+                            nextSubscribed ? R.string.subscribed_to_channel : R.string.unsubscribed_from_channel));
+                });
     }
 
     private void updateBellButton() {
@@ -1248,7 +1271,12 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
         // The re-flow repopulates the tab strip, which scrolls back to the start; bring the
         // selected tab back into view.
         if (mTabs != null && mPager != null) {
-            mTabs.post(() -> mTabs.setScrollPosition(mPager.getCurrentItem(), 0f, true));
+            mTabs.post(() -> {
+                if (!isAdded() || mTabs == null || mPager == null) {
+                    return;
+                }
+                mTabs.setScrollPosition(mPager.getCurrentItem(), 0f, true);
+            });
         }
     }
 

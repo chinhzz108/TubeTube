@@ -71,6 +71,7 @@ public final class LaunchUpdateNotices {
         MobileUpdateChecker.check(activity.getString(R.string.mobile_about_url_releases_api), current,
                 result -> {
                     if (result.status == MobileUpdateChecker.Status.ERROR) {
+                        sRanThisProcess = false;
                         done.run();
                         return; // offline etc. - try again next launch
                     }
@@ -128,10 +129,17 @@ public final class LaunchUpdateNotices {
         if (root == null) {
             return;
         }
-        Snackbar.make(root, activity.getString(R.string.mobile_update_notice,
+        Snackbar snackbar = Snackbar.make(root, activity.getString(R.string.mobile_update_notice,
                         ReleaseNotes.displayTag(result.latestTag)), SNACKBAR_DURATION_MS)
-                .setAction(R.string.mobile_update_notice_view, v -> showUpdateDetails(activity, result))
-                .show();
+                .setAction(R.string.mobile_update_notice_view, v -> showUpdateDetails(activity, result));
+        View anchor = activity.findViewById(R.id.mini_player_slot);
+        if (anchor == null) {
+            anchor = activity.findViewById(R.id.kakashi_bottom_nav);
+        }
+        if (anchor != null) {
+            snackbar.setAnchorView(anchor);
+        }
+        snackbar.show();
     }
 
     private static void showUpdateDetails(Activity activity, MobileUpdateChecker.Result result) {

@@ -53,6 +53,12 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
     private int mStallRecoverAttempts;
     /** An error/stall fix was skipped because the device was offline; the player may be dead (ERROR state). */
     private static volatile boolean sErrorSkippedOffline;
+    /** Optional phone-only hook clearing cached PoToken providers before switching clients. */
+    private static volatile Runnable sPoTokenResetHook;
+
+    public static void setPoTokenResetHook(Runnable hook) {
+        sPoTokenResetHook = hook;
+    }
 
     /** Lets the network-return handling (phone) know the player needs a restart. */
     public static boolean isErrorSkippedOffline() {
@@ -82,8 +88,17 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
     }
 
     private void handleTickleErrorsIfNeeded() {
+        if (getPlayer() == null || !getPlayer().getPlayWhenReady()) {
+            return;
+        }
+        // Reset PoToken retry budget once a video plays cleanly past the 65s attestation window.
+        if (getPlayer().isPlaying() && getPlayer().getPositionMs() > 65_000L
+                && getPlayer().getUnthrownError() == null && mPoTokenFixAttempts > 0) {
+            mPoTokenFixAttempts = 0;
+            mPoTokenFixVideoId = null;
+        }
         // Handle only those errors that happened without a buffering
-        if (getPlayer() == null || !getPlayer().getPlayWhenReady() || getPlayer().isPlaying() || mBufferingDetector.isBuffering()) {
+        if (getPlayer().isPlaying() || mBufferingDetector.isBuffering()) {
             return;
         }
 
@@ -375,6 +390,9 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
             }
             if (action == POTOKEN_ACTION_SWITCH_CLIENT_NOW_SILENT) {
                 Log.w(TAG, "Silent PoToken client switchNow (attempt=%s, error=%s)", attempt, error.getMessage());
+                if (attempt >= 2 && sPoTokenResetHook != null) {
+                    sPoTokenResetHook.run();
+                }
                 YouTubeServiceManager.instance().invalidateFormatCache();
                 YouTubeServiceManager.instance().switchNextClientNow();
             } else if (action == POTOKEN_ACTION_SWITCH_CLIENT_SILENT) {
@@ -524,6 +542,13 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
             restartEngine = false;
         } else if (type == PlayerEventListener.ERROR_TYPE_UNEXPECTED) {
             if (error instanceof PoTokenError) {
+                if (getPlayerTweaksData().isNetworkErrorFixingDisabled()) {
+                    showMessage = false;
+                    if (sPoTokenResetHook != null) {
+                        sPoTokenResetHook.run();
+                    }
+                    Log.w(TAG, "Silent PoToken fallthrough recovery (error=%s)", errorContent);
+                }
                 YouTubeServiceManager.instance().invalidateFormatCache();
                 YouTubeServiceManager.instance().switchNextClientNow();
                 restartEngine = false;

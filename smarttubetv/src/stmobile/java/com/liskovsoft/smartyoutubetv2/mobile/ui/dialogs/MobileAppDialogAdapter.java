@@ -21,6 +21,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionCategory;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionItem;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.browse.MobileSettingsPolicy;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 
 import java.util.ArrayList;
@@ -29,6 +30,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.WeakHashMap;
 
 /**
@@ -71,16 +73,25 @@ class MobileAppDialogAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
         mOnSelect = listener;
     }
 
+    /** Phone-only filter sets registered by MobileSettingsRows to strip TV-only/duplicate rows. */
+    private static volatile Set<String> sHiddenCategories = Collections.emptySet();
+    private static volatile Set<String> sHiddenOptions = Collections.emptySet();
+
+    public static void setPhoneFilters(Set<String> hiddenCategories, Set<String> hiddenOptions) {
+        sHiddenCategories = hiddenCategories != null ? hiddenCategories : Collections.emptySet();
+        sHiddenOptions = hiddenOptions != null ? hiddenOptions : Collections.emptySet();
+    }
+
     void setCategories(List<OptionCategory> categories, boolean isExpandable) {
-        mCategories = categories;
+        mCategories = filterPhoneCategories(categories);
         mIsExpandable = isExpandable;
         // Retain radio picks for categories still present by identity (e.g. returning from a nested
         // sub-dialog) so selections don't snap back to a stale sibling whose isSelected() is still true.
-        if (categories == null || categories.isEmpty()) {
+        if (mCategories == null || mCategories.isEmpty()) {
             mSelectedRadio.clear();
         } else if (!mSelectedRadio.isEmpty()) {
             IdentityHashMap<OptionCategory, OptionItem> kept = new IdentityHashMap<>();
-            for (OptionCategory cat : categories) {
+            for (OptionCategory cat : mCategories) {
                 OptionItem prev = mSelectedRadio.get(cat);
                 if (prev != null) {
                     kept.put(cat, prev);
@@ -91,6 +102,54 @@ class MobileAppDialogAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
         }
         rebuild();
         applySearchTarget();
+    }
+
+    public static List<OptionCategory> filterCategoriesForPhone(List<OptionCategory> input) {
+        return filterPhoneCategories(input);
+    }
+
+    private static List<OptionCategory> filterPhoneCategories(List<OptionCategory> input) {
+        if (input == null || (sHiddenCategories.isEmpty() && sHiddenOptions.isEmpty())) {
+            return input;
+        }
+        // Never filter Comments / Live Chat / LongText dialogs.
+        if (input.size() == 1 && (input.get(0).type == OptionCategory.TYPE_COMMENTS
+                || input.get(0).type == OptionCategory.TYPE_CHAT
+                || input.get(0).type == OptionCategory.TYPE_LONG_TEXT)) {
+            return input;
+        }
+        List<OptionCategory> out = new ArrayList<>(input.size());
+        for (OptionCategory cat : input) {
+            if (cat == null) continue;
+            if (cat.type != OptionCategory.TYPE_COMMENTS && cat.type != OptionCategory.TYPE_CHAT
+                    && cat.type != OptionCategory.TYPE_LONG_TEXT) {
+                if (cat.title != null && MobileSettingsPolicy.shouldHideCategory(
+                        cat.title.toString(), sHiddenCategories)) {
+                    continue;
+                }
+                if (cat.options != null && !sHiddenOptions.isEmpty()
+                        && cat.type != OptionCategory.TYPE_RADIO_LIST) {
+                    List<OptionItem> keptOpts = new ArrayList<>(cat.options.size());
+                    for (OptionItem opt : cat.options) {
+                        if (opt != null && opt.getTitle() != null
+                                && MobileSettingsPolicy.shouldHideOption(
+                                        opt.getTitle().toString(), sHiddenOptions)) {
+                            continue;
+                        }
+                        keptOpts.add(opt);
+                    }
+                    if (keptOpts.isEmpty()) {
+                        continue;
+                    }
+                    if (keptOpts.size() != cat.options.size()) {
+                        out.add(OptionCategory.from(cat.id, cat.type, cat.title, keptOpts));
+                        continue;
+                    }
+                }
+            }
+            out.add(cat);
+        }
+        return out;
     }
 
     @Override
@@ -376,7 +435,7 @@ class MobileAppDialogAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
         }
     }
 
-    /** Count-of-selected summary for a folded checkbox section, e.g. "2 ON"; null otherwise. */
+    /** Count-of-selected summary for a folded checkbox section, e.g. "2 bật" / "2 ON"; null otherwise. */
     private static String sectionSummary(OptionCategory category) {
         if (category == null || category.type != OptionCategory.TYPE_CHECKBOX_LIST
                 || category.options == null) {
@@ -388,7 +447,7 @@ class MobileAppDialogAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                 on++;
             }
         }
-        return on > 0 ? on + " ON" : null;
+        return on > 0 ? on + " bật" : null;
     }
 
     private void bindValue(ValueHolder h, Row row) {

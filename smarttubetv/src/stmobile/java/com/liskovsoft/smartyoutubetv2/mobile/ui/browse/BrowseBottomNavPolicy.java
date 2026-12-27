@@ -59,10 +59,12 @@ public final class BrowseBottomNavPolicy {
 
     /**
      * True when {@code sectionId} should be omitted from the top Quick-Section Pill Strip to avoid
-     * duplicating tabs that already have a dedicated Bottom Navigation Bar slot.
+     * duplicating tabs that already have a dedicated Bottom Navigation Bar or top-bar slot.
      */
     public static boolean shouldHideSectionPill(int sectionId, boolean hideShorts) {
-        if (sectionId == MediaGroup.TYPE_SHORTS
+        if (sectionId == MediaGroup.TYPE_HOME
+                || sectionId == MediaGroup.TYPE_NOTIFICATIONS
+                || sectionId == MediaGroup.TYPE_SHORTS
                 || sectionId == MediaGroup.TYPE_SUBSCRIPTIONS
                 || sectionId == MediaGroup.TYPE_HISTORY) {
             return true;

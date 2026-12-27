@@ -72,7 +72,9 @@ public final class UploadNotifier {
                                 : context.getString(R.string.mobile_uploads_new_video));
                 int id = notificationId(item.id);
                 PendingIntent pi = !TextUtils.isEmpty(item.videoId)
-                        ? videoIntent(context, item.videoId, id)
+                        ? (item.isCommentOrReply()
+                                ? commentVideoIntent(context, item.videoId, id)
+                                : videoIntent(context, item.videoId, id))
                         : appIntent(context);
                 NotificationCompat.Builder b = new NotificationCompat.Builder(context, CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_notification_small)
@@ -189,6 +191,15 @@ public final class UploadNotifier {
                 manager.createNotificationChannel(channel);
             }
         }
+    }
+
+    /** Tap on a comment-reply notification → open the video and auto-open Comments sheet. */
+    private static PendingIntent commentVideoIntent(Context context, String videoId, int requestCode) {
+        Intent intent = new Intent(context, NotificationOpenActivity.class)
+                .putExtra(NotificationOpenActivity.EXTRA_VIDEO_ID, videoId)
+                .putExtra(NotificationOpenActivity.EXTRA_OPEN_COMMENTS, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        return PendingIntent.getActivity(context, requestCode, intent, pendingFlags());
     }
 
     /** Tap → open this specific video through the existing Splash external-intent path. */

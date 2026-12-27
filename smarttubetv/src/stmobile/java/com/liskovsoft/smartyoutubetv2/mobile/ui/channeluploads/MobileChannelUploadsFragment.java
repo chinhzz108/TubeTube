@@ -262,7 +262,7 @@ public class MobileChannelUploadsFragment extends Fragment implements ChannelUpl
     private final RecyclerView.OnScrollListener mScrollListener = new RecyclerView.OnScrollListener() {
         @Override
         public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
-            if (dy <= 0 || mProgressShowing || mAdapter == null) {
+            if (dy <= 0 || mProgressShowing || mAdapter == null || mPresenter == null || mPresenter.hasPendingActions()) {
                 return;
             }
             RecyclerView.LayoutManager lm = recyclerView.getLayoutManager();

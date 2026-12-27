@@ -123,7 +123,6 @@ pub fn parse_notifications(json: &[u8]) -> ParsedNotificationsPage {
                     }
                 }
                 b"markAllNotificationsAsReadEndpoint"
-                | b"recordNotificationInteractionsEndpoint"
                     if sc.peek() == Some(b'{') && page.mark_seen_token.is_empty() =>
                 {
                     let obj_start = sc.i;
@@ -559,6 +558,33 @@ mod tests {
             9
         );
         assert_eq!(parse_unseen_count(br#"{"ok":true}"#), -1);
+    }
+
+    #[test]
+    fn ignores_non_mark_seen_record_interactions_endpoint() {
+        let json = br#"{
+            "recordNotificationInteractionsEndpoint": {
+                "serializedRecordNotificationInteractionsRequest": "DANGEROUS_DISMISS_TOKEN"
+            },
+            "notificationRenderer": {
+                "notificationId": "N1",
+                "shortMessage": { "simpleText": "Hello" },
+                "navigationEndpoint": { "watchEndpoint": { "videoId": "vid12345678" } }
+            }
+        }"#;
+        let page = parse_notifications(json);
+        assert_eq!(page.mark_seen_token, "");
+
+        let with_mark_all = br#"{
+            "markAllNotificationsAsReadEndpoint": {
+                "serializedRecordNotificationInteractionsRequest": "SAFE_MARK_ALL_SEEN"
+            },
+            "notificationRenderer": {
+                "notificationId": "N2",
+                "shortMessage": { "simpleText": "Hi" }
+            }
+        }"#;
+        assert_eq!(parse_notifications(with_mark_all).mark_seen_token, "SAFE_MARK_ALL_SEEN");
     }
 
     #[test]

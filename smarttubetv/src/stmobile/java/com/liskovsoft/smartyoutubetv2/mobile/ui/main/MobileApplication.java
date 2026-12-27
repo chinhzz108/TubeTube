@@ -240,6 +240,8 @@ public class MobileApplication extends MainApplication {
                 BluetoothAudioStabilityPolicy.BLUETOOTH_AUDIO_TRACK_MIN_BUFFER_US,
                 BluetoothAudioStabilityPolicy.BLUETOOTH_AUDIO_TRACK_MAX_BUFFER_US);
         ExoPlayerInitializer.setAudioSessionHook(MobileAudioFxController.instance(this));
+        com.liskovsoft.smartyoutubetv2.common.app.models.playback.controllers.ErrorFixerController
+                .setPoTokenResetHook(() -> resetPoTokenProvider(true));
         VideoStateService.instance(this);
         if (GeneralData.instance(this).isProxyEnabled()) {
             try {
@@ -252,6 +254,7 @@ public class MobileApplication extends MainApplication {
         // exceptions it deliberately swallows are never recorded as crashes.
         StatsReporter.installCrashHandler(this);
         super.onCreate();
+        com.liskovsoft.smartyoutubetv2.mobile.ui.browse.MobileSettingsRows.registerPhoneDialogFilters(this);
         configureCompactGlideMemory();
         TubeTubeRustBridge.logStartupStatus();
         // Re-enable HTTP keep-alive (MainApplication static block disables it for legacy TV boxes)
@@ -261,6 +264,7 @@ public class MobileApplication extends MainApplication {
         upgradePhoneBufferSizeOnce();
         SingleVideoDiskCache.install(this, hasAtLeast4GbRam());
         healCorruptedVideoFormat();
+        enableWatchLaterMenuDefaultOnce();
 
         // Opt-in anonymous usage heartbeat: at most once a day, whenever any screen starts.
         // No-op unless the user opted in (see StatsReporter).
@@ -563,12 +567,25 @@ public class MobileApplication extends MainApplication {
     }
 
     /**
-     * Resets MediaServiceCore's WebPoTokenProvider safely via reflection when expired (or forced
-     * after long Recents idle) so frozen/expired Chromium WebView PoTokens never wedge playback.
+     * Resets MediaServiceCore's WebPoTokenProvider and TvPoTokenProvider (plus KeptTokens TV cache
+     * when forced) safely via reflection so expired/pending PoTokens never wedge playback.
      */
     private static void resetPoTokenProvider(boolean force) {
+        resetSinglePoTokenProvider("com.liskovsoft.youtubeapi.app.potokennp2.WebPoTokenProvider", force);
+        resetSinglePoTokenProvider("com.liskovsoft.youtubeapi.app.potokennp2.TvPoTokenProvider", force);
+        if (force) {
+            try {
+                Class<?> kept = Class.forName("com.liskovsoft.youtubeapi.app.potokennp2.KeptTokens");
+                kept.getMethod("clearTvPoToken").invoke(null);
+            } catch (Throwable ignored) {
+                // Best-effort cleanup across MediaServiceCore versions.
+            }
+        }
+    }
+
+    private static void resetSinglePoTokenProvider(String className, boolean force) {
         try {
-            Class<?> cls = Class.forName("com.liskovsoft.youtubeapi.app.potokennp2.WebPoTokenProvider");
+            Class<?> cls = Class.forName(className);
             Object instance = cls.getField("INSTANCE").get(null);
             boolean expired = force;
             if (!expired) {
@@ -577,7 +594,7 @@ public class MobileApplication extends MainApplication {
             }
             if (expired) {
                 cls.getMethod("reset").invoke(instance);
-                android.util.Log.i("TubeTubeNet", "Reset WebPoTokenProvider (force=" + force + ")");
+                android.util.Log.i("TubeTubeNet", "Reset " + cls.getSimpleName() + " (force=" + force + ")");
             }
         } catch (Throwable ignored) {
             // Best-effort cleanup (not present on JVM host tests).
@@ -792,6 +809,20 @@ public class MobileApplication extends MainApplication {
      * causing pitch-black video with audio only across every video). Runs on every cold launch and
      * profile switch so affected installs recover automatically without clearing app data.
      */
+    /** Enables 1-tap "Add to Watch Later" in video card overflow menus once by default on phone. */
+    private void enableWatchLaterMenuDefaultOnce() {
+        try {
+            android.content.SharedPreferences sp = getSharedPreferences("mobile_defaults_prefs", MODE_PRIVATE);
+            if (sp.getBoolean("wl_menu_default_v1", false)) {
+                return;
+            }
+            com.liskovsoft.smartyoutubetv2.common.prefs.MainUIData.instance(this)
+                    .setMenuItemEnabled(com.liskovsoft.smartyoutubetv2.common.prefs.MainUIData.MENU_ITEM_ADD_TO_WATCH_LATER);
+            sp.edit().putBoolean("wl_menu_default_v1", true).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void healCorruptedVideoFormat() {
         try {
             PlayerData playerData = PlayerData.instance(this);

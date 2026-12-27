@@ -26,6 +26,7 @@ public final class SleepTimerController {
 
     private static final Handler sMain = new Handler(Looper.getMainLooper());
     private static long sDeadlineElapsedMs;
+    private static int sSelectedMinutes;
     private static boolean sEndOfVideo;
     private static int sSavedPlaybackMode = -1;
     private static String sArmedVideoId;
@@ -53,6 +54,7 @@ public final class SleepTimerController {
         }
         if (minutesOrMode > 0) {
             long delayMs = minutesOrMode * 60_000L;
+            sSelectedMinutes = minutesOrMode;
             sDeadlineElapsedMs = SystemClock.elapsedRealtime() + delayMs;
             sMain.postDelayed(sExpireRunnable, delayMs);
         }
@@ -65,12 +67,17 @@ public final class SleepTimerController {
     private static void cancelInternal(boolean restorePlaybackMode) {
         sMain.removeCallbacks(sExpireRunnable);
         sDeadlineElapsedMs = 0L;
+        sSelectedMinutes = 0;
         if (sEndOfVideo && restorePlaybackMode && sSavedPlaybackMode >= 0 && sAppContext != null) {
             PlayerData.instance(sAppContext).setPlaybackMode(sSavedPlaybackMode);
         }
         sEndOfVideo = false;
         sArmedVideoId = null;
         sSavedPlaybackMode = -1;
+    }
+
+    public static int activeMinutes() {
+        return (!sEndOfVideo && remainingMs() > 0L) ? sSelectedMinutes : 0;
     }
 
     /** Called when a new video starts so "End of video" restores the prior playback mode cleanly. */

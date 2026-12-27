@@ -376,6 +376,50 @@ public class MobilePlaybackFragment extends PlaybackFragment {
     });
 
     private final Runnable mAppBackgroundCallback = this::onAppEnteredBackground;
+    private boolean mWantsProgressSpinner;
+
+    @Override
+    public View onCreateView(android.view.LayoutInflater inflater, ViewGroup container,
+                             android.os.Bundle savedInstanceState) {
+        View root = super.onCreateView(inflater, container, savedInstanceState);
+        // Replace Leanback's legacy 76dp black-to-white Holo spinner PNGs with a sleek 44dp
+        // Chidori-cyan ring so buffering never renders a thick dark double-ring behind ||.
+        if (root instanceof ViewGroup && getProgressBarManager() != null) {
+            android.widget.ProgressBar spinner = new android.widget.ProgressBar(root.getContext());
+            spinner.setIndeterminate(true);
+            spinner.setIndeterminateDrawable(androidx.core.content.ContextCompat.getDrawable(
+                    root.getContext(), R.drawable.bg_kakashi_spinner));
+            spinner.setVisibility(View.INVISIBLE);
+            int sizePx = Math.round(44f * root.getResources().getDisplayMetrics().density);
+            android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
+                    sizePx, sizePx, android.view.Gravity.CENTER);
+            ((ViewGroup) root).addView(spinner, lp);
+            getProgressBarManager().setProgressBarView(spinner);
+        }
+        return root;
+    }
+
+    @Override
+    public void showProgressBar(boolean show) {
+        mWantsProgressSpinner = show;
+        syncSpinnerVisibility();
+    }
+
+    void syncSpinnerVisibility() {
+        if (getProgressBarManager() == null) {
+            return;
+        }
+        boolean chromeCoveringCenter = mModernChrome != null && mModernChrome.isChromeShown();
+        if (chromeCoveringCenter) {
+            getProgressBarManager().hide();
+            return;
+        }
+        if (mWantsProgressSpinner) {
+            getProgressBarManager().show();
+        } else {
+            getProgressBarManager().hide();
+        }
+    }
 
     @Override
     public void onCreate(android.os.Bundle savedInstanceState) {
@@ -423,7 +467,6 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         }
         mAdaptiveQuality.stop();
         if (mAmbientMode != null) mAmbientMode.stop();
-        SingleVideoDiskCache.onBackgroundAudioOnlyChanged(true, reason);
         long delayMs = BluetoothAudioStabilityPolicy.computeAudioOnlyEnterDelayMs(
                 screenOff, MiniPlayerState.isMinimised());
         mChromeHandler.removeCallbacks(mDeferredBgAudioEnter);
@@ -815,6 +858,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         mStreamNeedsRefreshAfterIdle = false;
         mDeferredVideoFormat = null;
         mPendingVideoRestoreFormat = null;
+        mWantsProgressSpinner = false;
         if (mAudioRouteMonitor != null) {
             mAudioRouteMonitor.stop();
             mAudioRouteMonitor = null;
@@ -1017,6 +1061,8 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         mChromeHandler.removeCallbacks(mShortsFrameTimeout);
         mChromeHandler.removeCallbacks(mShortsLoopPoll);
         mChromeHandler.removeCallbacks(mShortsLoopTimeout);
+        mWantsProgressSpinner = false;
+        if (getProgressBarManager() != null) getProgressBarManager().hide();
         if (mModernChrome != null) mModernChrome.stop();
         if (mAmbientMode != null) mAmbientMode.stop();
         if (mHoldSpeed != null) mHoldSpeed.release();
@@ -3824,7 +3870,13 @@ public class MobilePlaybackFragment extends PlaybackFragment {
                     if (!isAdded() || !TextUtils.equals(fetchId, mPlaylistsVideoId)) return;
                     populateShortsPlaylistRows(video, playlistInfos);
                 },
-                error -> {});
+                error -> {
+                    if (!isAdded() || !TextUtils.equals(fetchId, mPlaylistsVideoId)) return;
+                    if (mShortsPlaylistEmpty != null) {
+                        mShortsPlaylistEmpty.setText(R.string.mobile_playlist_action_failed);
+                        mShortsPlaylistEmpty.setVisibility(View.VISIBLE);
+                    }
+                });
     }
 
     /** Slide the "Save to playlist" panel back down and hide it. */

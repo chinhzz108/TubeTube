@@ -111,30 +111,59 @@ public final class MobilePlaylistManager {
                     if (svc == null) return;
 
                     final String firstId = ids.get(0);
+                    final java.util.Set<String> existingIds = new java.util.HashSet<>();
+                    final java.util.concurrent.atomic.AtomicInteger savedCount = new java.util.concurrent.atomic.AtomicInteger(1);
+                    final java.util.concurrent.atomic.AtomicBoolean failedRemaining = new java.util.concurrent.atomic.AtomicBoolean(false);
                     RxHelper.execute(
-                            svc.createPlaylistObserve(name, firstId)
-                                    .concatWith(Observable.defer(() -> {
-                                        if (ids.size() <= 1) {
-                                            return Observable.empty();
+                            svc.getPlaylistsInfoObserve(firstId)
+                                    .onErrorReturnItem(new ArrayList<>())
+                                    .doOnNext(before -> {
+                                        if (before != null) {
+                                            for (PlaylistInfo info : before) {
+                                                if (info != null && !TextUtils.isEmpty(info.getPlaylistId())) {
+                                                    existingIds.add(info.getPlaylistId());
+                                                }
+                                            }
                                         }
-                                        return svc.getPlaylistsInfoObserve(firstId)
-                                                .flatMap(infos -> {
-                                                    String targetId = findPlaylistIdByName(infos, name);
-                                                    if (TextUtils.isEmpty(targetId)) {
-                                                        return Observable.empty();
-                                                    }
-                                                    List<Observable<Void>> adds = new ArrayList<>();
-                                                    for (int i = 1; i < ids.size(); i++) {
-                                                        adds.add(svc.addToPlaylistObserve(targetId, ids.get(i))
-                                                                .onErrorResumeNext(Observable.empty()));
-                                                    }
-                                                    return Observable.concat(adds);
-                                                });
-                                    })),
+                                    })
+                                    .flatMap(before -> svc.createPlaylistObserve(name, firstId)
+                                            .concatWith(Observable.defer(() -> {
+                                                if (ids.size() <= 1) {
+                                                    return Observable.empty();
+                                                }
+                                                return svc.getPlaylistsInfoObserve(firstId)
+                                                        .flatMap(after -> {
+                                                            String targetId = findNewPlaylistId(after, existingIds, name);
+                                                            if (TextUtils.isEmpty(targetId)) {
+                                                                failedRemaining.set(true);
+                                                                return Observable.empty();
+                                                            }
+                                                            List<Observable<Void>> adds = new ArrayList<>();
+                                                            for (int i = 1; i < ids.size(); i++) {
+                                                                adds.add(svc.addToPlaylistObserve(targetId, ids.get(i))
+                                                                        .doOnComplete(savedCount::incrementAndGet)
+                                                                        .onErrorResumeNext(err -> {
+                                                                            failedRemaining.set(true);
+                                                                            return Observable.empty();
+                                                                        }));
+                                                            }
+                                                            return Observable.concat(adds);
+                                                        });
+                                            }))),
                             err -> Toast.makeText(appCtx, R.string.mobile_playlist_action_failed, Toast.LENGTH_SHORT).show(),
-                            () -> Toast.makeText(appCtx,
-                                    appCtx.getString(R.string.mobile_playlist_saved_queue, ids.size(), name),
-                                    Toast.LENGTH_LONG).show());
+                            () -> {
+                                int saved = savedCount.get();
+                                if (failedRemaining.get() && saved < ids.size()) {
+                                    Toast.makeText(appCtx,
+                                            appCtx.getString(R.string.mobile_playlist_saved_queue, saved, name)
+                                                    + " (" + (ids.size() - saved) + " failed)",
+                                            Toast.LENGTH_LONG).show();
+                                } else {
+                                    Toast.makeText(appCtx,
+                                            appCtx.getString(R.string.mobile_playlist_saved_queue, saved, name),
+                                            Toast.LENGTH_LONG).show();
+                                }
+                            });
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
@@ -265,10 +294,23 @@ public final class MobilePlaylistManager {
     }
 
     @Nullable
-    private static String findPlaylistIdByName(@Nullable List<PlaylistInfo> infos, String name) {
-        if (infos == null) return null;
-        for (PlaylistInfo info : infos) {
-            if (info != null && name.equalsIgnoreCase(info.getTitle()) && !TextUtils.isEmpty(info.getPlaylistId())) {
+    private static String findNewPlaylistId(@Nullable List<PlaylistInfo> after,
+                                            @NonNull java.util.Set<String> existingIds,
+                                            String name) {
+        if (after == null) return null;
+        // Prefer the brand-new playlist ID that did not exist prior to createPlaylistObserve().
+        for (PlaylistInfo info : after) {
+            if (info != null && !TextUtils.isEmpty(info.getPlaylistId())
+                    && !existingIds.contains(info.getPlaylistId())
+                    && name.equalsIgnoreCase(info.getTitle())) {
+                return info.getPlaylistId();
+            }
+        }
+        for (PlaylistInfo info : after) {
+            if (info != null && !TextUtils.isEmpty(info.getPlaylistId())
+                    && !existingIds.contains(info.getPlaylistId())
+                    && !"WL".equals(info.getPlaylistId())
+                    && !"LL".equals(info.getPlaylistId())) {
                 return info.getPlaylistId();
             }
         }

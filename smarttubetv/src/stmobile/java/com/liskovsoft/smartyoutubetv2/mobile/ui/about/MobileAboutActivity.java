@@ -38,8 +38,12 @@ public class MobileAboutActivity extends AppCompatActivity {
         setContentView(R.layout.mobile_about_activity);
         SystemBarInsets.apply(this); // not a MobileActivity, so apply the #37 inset fix here
 
-        ((TextView) findViewById(R.id.about_version))
-                .setText(getString(R.string.mobile_about_version, BuildConfig.VERSION_NAME));
+        TextView versionView = findViewById(R.id.about_version);
+        versionView.setText(getString(R.string.mobile_about_version, BuildConfig.VERSION_NAME));
+        versionView.setOnLongClickListener(v -> {
+            runBenchmark();
+            return true;
+        });
 
         findViewById(R.id.btn_back).setOnClickListener(v -> finish());
 
@@ -58,7 +62,7 @@ public class MobileAboutActivity extends AppCompatActivity {
         findViewById(R.id.btn_check_updates).setOnClickListener(v -> checkForUpdates());
         TextView benchBtn = findViewById(R.id.btn_run_benchmark);
         if (benchBtn != null) {
-            benchBtn.setOnClickListener(v -> runBenchmark());
+            benchBtn.setVisibility(android.view.View.GONE);
         }
         if (getIntent() != null && getIntent().getBooleanExtra("run_benchmark", false)) {
             runBenchmark();

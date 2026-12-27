@@ -146,6 +146,13 @@
             android:screenOrientation="portrait"
             android:theme="@style/Theme.SmarterTube.Mobile" />
 
+        <activity
+            android:name="com.liskovsoft.smartyoutubetv2.mobile.notifications.NotificationOpenActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay" />
+
         <!-- Native phone sign-in screen -->
         <activity
             android:name="com.liskovsoft.smartyoutubetv2.mobile.ui.signin.MobileSignInActivity"

@@ -345,6 +345,7 @@ public class MobileAppDialogFragment extends Fragment implements AppDialogView {
         if (mCommentSortBar != null) {
             mCommentSortBar.setVisibility(View.GONE);
         }
+        int prevSortMode = mCommentSortMode;
         mCommentSortMode = CommentSortPolicy.SORT_TOP;
         mTopSortToken = null;
         mNewestSortToken = null;
@@ -357,7 +358,7 @@ public class MobileAppDialogFragment extends Fragment implements AppDialogView {
         }
         if (mCommentsReceiver != null) {
             // Only hand Top-sorted comments into CommentsBackup; Newest uses a different continuation token.
-            if (mCommentSortMode == CommentSortPolicy.SORT_TOP) {
+            if (prevSortMode == CommentSortPolicy.SORT_TOP) {
                 mCommentsReceiver.onFinish(new CommentsBackup(
                         mCommentsAdapter != null ? mCommentsAdapter.getComments() : null, mCurrentGroup));
             }

@@ -252,13 +252,14 @@ public class NotificationPollWorker extends Worker {
             if (accountEpoch != MobileNotificationPrefs.currentAccountEpoch()) {
                 return true;
             }
-            LinkedHashSet<String> seen = MobileNotificationPrefs.getSeenIds(context);
+            LinkedHashSet<String> seen = MobileNotificationPrefs.getBellSeenIds(context);
             List<String> currentKeys = new ArrayList<>(inbox.items.size());
             for (MobileNotificationsParser.BellItem item : inbox.items) {
                 currentKeys.add("bell:" + item.id);
             }
-            if (seen.isEmpty()) {
-                MobileNotificationPrefs.saveSeenIds(context, currentKeys, null);
+            if (!MobileNotificationPrefs.isBellSeeded(context) || seen.isEmpty()) {
+                MobileNotificationPrefs.saveBellSeenIds(context, currentKeys, null);
+                MobileNotificationPrefs.setBellSeeded(context, true);
                 Log.d(TAG, "Bell inbox first run - seeded %d notification(s)", currentKeys.size());
                 return true;
             }
@@ -277,7 +278,7 @@ public class NotificationPollWorker extends Worker {
                 UploadNotifier.notifyBellItems(context, fresh);
                 MobileNotificationPrefs.markHasUnread(context);
             }
-            MobileNotificationPrefs.saveSeenIds(context, currentKeys, seen);
+            MobileNotificationPrefs.saveBellSeenIds(context, currentKeys, seen);
             return true;
         } catch (Throwable t) {
             Log.d(TAG, "Bell inbox poll fallback to subscriptions: %s", t.getMessage());

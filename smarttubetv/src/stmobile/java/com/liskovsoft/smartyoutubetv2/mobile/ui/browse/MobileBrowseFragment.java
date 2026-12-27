@@ -101,13 +101,7 @@ import java.util.List;
  *    Notifications, Trending, Music, Gaming, Queue, etc.) — zero sidebar clutter!
  */
 public class MobileBrowseFragment extends Fragment implements BrowseView, MediaServiceManager.AccountChangeListener {
-    private static final int[] BOTTOM_NAV_SECTION_IDS = {
-            MediaGroup.TYPE_HOME,
-            MediaGroup.TYPE_HISTORY,
-            MediaGroup.TYPE_SUBSCRIPTIONS,
-            MediaGroup.TYPE_USER_PLAYLISTS,
-            MediaGroup.TYPE_SETTINGS
-    };
+    private static final int BOTTOM_NAV_TAB_COUNT = 5;
 
     private BrowsePresenter mPresenter;
     private SwipeRefreshLayout mSwipeRefresh;
@@ -293,6 +287,33 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         }
 
         mPlaylistsToolbar = view.findViewById(R.id.playlists_toolbar);
+        View watchLaterBtn = view.findViewById(R.id.btn_playlists_watch_later);
+        if (watchLaterBtn != null) {
+            watchLaterBtn.setOnClickListener(v -> {
+                KakashiMotion.hapticTick(v);
+                openSpecialPlaylist("VLWL", "WL", R.string.mobile_watch_later_title);
+            });
+        }
+        View likedBtn = view.findViewById(R.id.btn_playlists_liked);
+        if (likedBtn != null) {
+            likedBtn.setOnClickListener(v -> {
+                KakashiMotion.hapticTick(v);
+                openSpecialPlaylist("VLLL", "LL", R.string.mobile_liked_videos_title);
+            });
+        }
+        View offlineShortcutBtn = view.findViewById(R.id.btn_playlists_offline);
+        if (offlineShortcutBtn != null) {
+            if (OfflineSupport.isSupported()) {
+                offlineShortcutBtn.setOnClickListener(v -> {
+                    KakashiMotion.hapticTick(v);
+                    if (getContext() != null) {
+                        startActivity(new Intent(getContext(), MobileOfflineActivity.class));
+                    }
+                });
+            } else {
+                offlineShortcutBtn.setVisibility(View.GONE);
+            }
+        }
         View managePlaylistsBtn = view.findViewById(R.id.btn_playlists_manage);
         if (managePlaylistsBtn != null) {
             managePlaylistsBtn.setOnClickListener(v -> {
@@ -348,6 +369,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
             }
             mSwipeRefreshing = true;
             mMemoryCache.invalidate(accountTag(), mCurrentSectionId);
+            mLiveShelvesForCache.clear();
             mShowingCachedSnapshot = false;
             mAwaitingLiveSwrSwap = false;
             if (mCurrentSectionId == MediaGroup.TYPE_NOTIFICATIONS && getContext() != null) {
@@ -587,6 +609,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
     public void onAccountChanged(Account account) {
         resetStateForAccountChange();
         updateAccountIcon();
+        rebuildSectionPills();
     }
 
     private void handleAccountTagChangeIfNeeded() {
@@ -882,13 +905,6 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
             }
         }
 
-        if (section.getId() == MediaGroup.TYPE_NOTIFICATIONS && getContext() != null) {
-            MobileNotificationPrefs.markAllRead(getContext());
-            updateNotificationsBadge();
-            updateIncognitoBanner();
-            updateHistoryPauseButton();
-            triggerLiveNotificationsRefresh();
-        }
         if (changed && mContentList != null) {
             animateSectionTransition();
         }
@@ -989,25 +1005,44 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         boolean hideShorts = isHideShorts();
 
         int shown = 0;
-        for (int i = 0; i < mSections.size(); i++) {
-            BrowseSection section = mSections.get(i);
+        boolean signedIn = MediaServiceManager.instance().getSelectedAccount() != null;
+        if (signedIn) {
+            // Pin 1-tap "Watch Later" right at slot #0 so saved videos are always immediately visible.
+            TextView wlPill = createQuickPill(getString(R.string.mobile_watch_later_title), padH, padV, gap, v -> {
+                KakashiMotion.hapticTick(v);
+                openSpecialPlaylist("VLWL", "WL", R.string.mobile_watch_later_title);
+            });
+            mSectionPillsContainer.addView(wlPill, wlPill.getLayoutParams());
+            shown++;
+        }
+
+        // Order Playlists directly after Watch Later so library playlists are never scrolled off-screen.
+        List<BrowseSection> ordered = new ArrayList<>(mSections.size());
+        BrowseSection playlistsSec = null;
+        for (BrowseSection s : mSections) {
+            if (s != null && s.getId() == MediaGroup.TYPE_USER_PLAYLISTS) {
+                playlistsSec = s;
+            } else {
+                ordered.add(s);
+            }
+        }
+        if (playlistsSec != null) {
+            ordered.add(0, playlistsSec);
+        }
+
+        for (int i = 0; i < ordered.size(); i++) {
+            BrowseSection section = ordered.get(i);
             if (section == null || section.getType() == BrowseSection.TYPE_SETTINGS_GRID
                     || section.getTitle() == null || section.getTitle().isEmpty()) {
                 continue;
             }
-            // Avoid duplicating tabs that already have dedicated slots in the Bottom Navigation Bar.
+            // Avoid duplicating tabs that already have dedicated slots in the Bottom Navigation Bar or top bar.
             int id = section.getId();
             if (BrowseBottomNavPolicy.shouldHideSectionPill(id, hideShorts)) {
                 continue;
             }
             final int sectionId = id;
-            TextView pill = new TextView(getContext());
-            pill.setText(section.getTitle());
-            pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-            pill.setBackgroundResource(R.drawable.bg_sort_chip);
-            pill.setPadding(padH, padV, padH, padV);
-            pill.setSingleLine(true);
-            pill.setOnClickListener(v -> {
+            TextView pill = createQuickPill(section.getTitle(), padH, padV, gap, v -> {
                 KakashiMotion.hapticTick(v);
                 if (sectionId == mCurrentSectionId && mContentList != null) {
                     mContentList.smoothScrollToPosition(0);
@@ -1018,16 +1053,13 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
                     }
                 }
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.setMarginEnd(gap);
-            mSectionPillsContainer.addView(pill, lp);
+            mSectionPillsContainer.addView(pill, pill.getLayoutParams());
             mPillViews.add(pill);
             mPillSectionIds.add(id);
             shown++;
         }
 
-        mSectionStrip.setVisibility(shown > 1 ? View.VISIBLE : View.GONE);
+        mSectionStrip.setVisibility(shown > 0 ? View.VISIBLE : View.GONE);
         updateSectionPillSelection(mCurrentSectionId);
     }
 
@@ -1157,7 +1189,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
     }
 
     private void onBottomNavTabPicked(int tabIdx) {
-        if (tabIdx < 0 || tabIdx >= BOTTOM_NAV_SECTION_IDS.length) {
+        if (tabIdx < 0 || tabIdx >= BOTTOM_NAV_TAB_COUNT) {
             return;
         }
         int targetId = bottomNavSectionId(tabIdx);
@@ -1194,7 +1226,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         int activeColor = ContextCompat.getColor(getContext(), R.color.brand_accent);
         int idleColor = ContextCompat.getColor(getContext(), R.color.mobile_text_secondary);
         int selectedTabIdx = -1;
-        for (int i = 0; i < BOTTOM_NAV_SECTION_IDS.length; i++) {
+        for (int i = 0; i < BOTTOM_NAV_TAB_COUNT; i++) {
             boolean selected = isBottomNavTabSelected(i, sectionId);
             if (selected) {
                 selectedTabIdx = i;
@@ -1247,7 +1279,10 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
                 if (group.isEmpty() && mShowingCachedSnapshot && mAwaitingLiveSwrSwap) {
                     break;
                 }
-                if (mShelfAdapter != null) mShelfAdapter.clear();
+                if (mShelfAdapter != null) {
+                    mShelfAdapter.clear();
+                    mLiveShelvesForCache.clear();
+                }
                 if (mGridAdapter != null) mGridAdapter.clear();
                 mCurrentGridGroup = null;
                 hideEmptyMessage();
@@ -1476,6 +1511,16 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
                     : R.string.mobile_empty_history_guest);
             configureEmptySignInButton(!signedIn);
             mEmptyContainer.setVisibility(View.VISIBLE);
+        } else if (mCurrentSectionId == MediaGroup.TYPE_USER_PLAYLISTS) {
+            mEmptyMessage.setText(signedIn
+                    ? R.string.mobile_no_playlists
+                    : R.string.mobile_empty_playlists_guest);
+            configureEmptySignInButton(!signedIn);
+            mEmptyContainer.setVisibility(View.VISIBLE);
+        } else if (mCurrentSectionId == MediaGroup.TYPE_SUBSCRIPTIONS && !signedIn) {
+            mEmptyMessage.setText(R.string.mobile_empty_subscriptions_guest);
+            configureEmptySignInButton(true);
+            mEmptyContainer.setVisibility(View.VISIBLE);
         }
     }
 
@@ -1536,6 +1581,9 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
             }
             if (unseenCount > 0 && mCurrentSectionId != MediaGroup.TYPE_NOTIFICATIONS) {
                 MobileNotificationPrefs.markHasUnread(getContext());
+                updateNotificationsBadge();
+            } else if (unseenCount == 0 && MobileNotificationPrefs.hasUnread(getContext())) {
+                MobileNotificationPrefs.markAllRead(getContext());
                 updateNotificationsBadge();
             }
         });
@@ -2073,10 +2121,46 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         }
     };
 
+    private TextView createQuickPill(CharSequence title, int padH, int padV, int gap, View.OnClickListener click) {
+        TextView pill = new TextView(getContext());
+        pill.setText(title);
+        pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        pill.setBackgroundResource(R.drawable.bg_sort_chip);
+        pill.setPadding(padH, padV, padH, padV);
+        pill.setSingleLine(true);
+        pill.setTextColor(ContextCompat.getColor(getContext(), R.color.mobile_text_primary));
+        pill.setOnClickListener(click);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMarginEnd(gap);
+        pill.setLayoutParams(lp);
+        return pill;
+    }
+
+    private void openSpecialPlaylist(String browseChannelId, String playlistId, int titleResId) {
+        Context ctx = getContext();
+        if (ctx == null) return;
+        if (MediaServiceManager.instance().getSelectedAccount() == null) {
+            Toast.makeText(ctx, R.string.mobile_playlist_signin_required, Toast.LENGTH_SHORT).show();
+            SignInPresenter.instance(ctx).start();
+            return;
+        }
+        Video target = new Video();
+        target.title = getString(titleResId);
+        target.channelId = browseChannelId;
+        target.playlistId = playlistId;
+        target.mediaItem = SimpleMediaItem.from(target);
+        com.liskovsoft.smartyoutubetv2.common.app.presenters.ChannelUploadsPresenter
+                .instance(ctx).openChannel(target);
+    }
+
     private void showAccountQuickMenu() {
         if (getContext() == null) return;
         boolean incognito = MobileIncognitoPrefs.isEnabled(getContext());
         CharSequence[] items = new CharSequence[] {
+                getString(R.string.mobile_watch_later_title),
+                getString(R.string.mobile_liked_videos_title),
+                getString(R.string.header_playlists),
                 getString(R.string.mobile_account_hint),
                 getString(incognito ? R.string.mobile_incognito_turn_off : R.string.mobile_incognito_turn_on),
                 getString(R.string.settings_accounts)
@@ -2085,8 +2169,19 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
                 .setItems(items, (d, which) -> {
                     if (getContext() == null) return;
                     if (which == 0) {
-                        AccountSelectionPresenter.instance(getContext()).nextAccountOrDialog();
+                        openSpecialPlaylist("VLWL", "WL", R.string.mobile_watch_later_title);
                     } else if (which == 1) {
+                        openSpecialPlaylist("VLLL", "LL", R.string.mobile_liked_videos_title);
+                    } else if (which == 2) {
+                        int idx = indexOfSectionId(MediaGroup.TYPE_USER_PLAYLISTS);
+                        if (idx >= 0) {
+                            selectSection(idx, true);
+                        } else if (OfflineSupport.isSupported()) {
+                            startActivity(new Intent(getContext(), MobileOfflineActivity.class));
+                        }
+                    } else if (which == 3) {
+                        AccountSelectionPresenter.instance(getContext()).nextAccountOrDialog();
+                    } else if (which == 4) {
                         boolean next = !MobileIncognitoPrefs.isEnabled(getContext());
                         MobileIncognitoPrefs.setEnabled(getContext(), next);
                         updateIncognitoBanner();
@@ -2202,13 +2297,17 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
 
     private void removeSingleHistoryItem(@NonNull Video video) {
         if (getContext() == null) return;
+        final Context appCtx = getContext().getApplicationContext();
         if (video.videoId != null) {
-            VideoStateService.instance(getContext()).removeByVideoId(video.videoId);
+            VideoStateService.instance(appCtx).removeByVideoId(video.videoId);
         }
         if (video.mediaItem != null && !TextUtils.isEmpty(video.mediaItem.getFeedbackToken())) {
             MediaItemService svc = YouTubeServiceManager.instance().getMediaItemService();
             if (svc != null) {
-                RxHelper.execute(svc.markAsNotInterestedObserve(video.mediaItem.getFeedbackToken()));
+                RxHelper.execute(
+                        svc.markAsNotInterestedObserve(video.mediaItem.getFeedbackToken()),
+                        err -> Toast.makeText(appCtx, R.string.mobile_playlist_action_failed, Toast.LENGTH_SHORT).show(),
+                        () -> {});
             }
         }
         mFullHistoryVideos.remove(video);
@@ -2218,7 +2317,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
             mGridAdapter.remove(one);
         }
         mMemoryCache.invalidate(accountTag(), MediaGroup.TYPE_HISTORY);
-        Toast.makeText(getContext(), R.string.mobile_history_removed_toast, Toast.LENGTH_SHORT).show();
+        Toast.makeText(appCtx, R.string.mobile_history_removed_toast, Toast.LENGTH_SHORT).show();
     }
 
     private void showPlaylistCardActions(@NonNull Video playlistVideo) {

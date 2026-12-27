@@ -741,10 +741,14 @@ public final class DefaultAudioSink implements AudioSink {
       inputBuffer = buffer;
     }
 
+    boolean recovered;
     if (configuration.processingEnabled) {
-      processBuffers(presentationTimeUs);
+      recovered = processBuffers(presentationTimeUs);
     } else {
-      writeBuffer(inputBuffer, presentationTimeUs);
+      recovered = writeBuffer(inputBuffer, presentationTimeUs);
+    }
+    if (recovered) {
+      return true;
     }
 
     if (!inputBuffer.hasRemaining()) {
@@ -761,14 +765,16 @@ public final class DefaultAudioSink implements AudioSink {
     return false;
   }
 
-  private void processBuffers(long avSyncPresentationTimeUs) throws WriteException {
+  private boolean processBuffers(long avSyncPresentationTimeUs) throws WriteException {
     int count = activeAudioProcessors.length;
     int index = count;
     while (index >= 0) {
       ByteBuffer input = index > 0 ? outputBuffers[index - 1]
           : (inputBuffer != null ? inputBuffer : AudioProcessor.EMPTY_BUFFER);
       if (index == count) {
-        writeBuffer(input, avSyncPresentationTimeUs);
+        if (writeBuffer(input, avSyncPresentationTimeUs)) {
+          return true;
+        }
       } else {
         AudioProcessor audioProcessor = activeAudioProcessors[index];
         audioProcessor.queueInput(input);
@@ -783,22 +789,23 @@ public final class DefaultAudioSink implements AudioSink {
 
       if (input.hasRemaining()) {
         // The input wasn't consumed and no output was produced, so give up for now.
-        return;
+        return false;
       }
 
       // Get more input from upstream.
       index--;
     }
+    return false;
   }
 
   @SuppressWarnings("ReferenceEquality")
-  private void writeBuffer(ByteBuffer buffer, long avSyncPresentationTimeUs) throws WriteException {
+  private boolean writeBuffer(ByteBuffer buffer, long avSyncPresentationTimeUs) throws WriteException {
     if (DBG) {
       log.d("writeBuffer : offset = " + buffer.position() + ", limit = " + buffer.limit() +
               ", presentationTimeUs = " + avSyncPresentationTimeUs);
     }
     if (!buffer.hasRemaining()) {
-      return;
+      return false;
     }
     if (outputBuffer != null) {
       Assertions.checkArgument(outputBuffer == buffer);
@@ -865,7 +872,7 @@ public final class DefaultAudioSink implements AudioSink {
         Log.w(TAG, "Recovering dead AudioTrack after route change (err=" + bytesWritten
             + ", attempt=" + consecutiveDeadObjectRecoveries + ")");
         flush();
-        return;
+        return true;
       }
       throw new WriteException(bytesWritten);
     }
@@ -883,6 +890,7 @@ public final class DefaultAudioSink implements AudioSink {
       }
       outputBuffer = null;
     }
+    return false;
   }
 
   /**
@@ -911,7 +919,9 @@ public final class DefaultAudioSink implements AudioSink {
       if (audioProcessorNeedsEndOfStream) {
         audioProcessor.queueEndOfStream();
       }
-      processBuffers(C.TIME_UNSET);
+      if (processBuffers(C.TIME_UNSET)) {
+        return false;
+      }
       if (!audioProcessor.isEnded()) {
         return false;
       }
@@ -921,7 +931,9 @@ public final class DefaultAudioSink implements AudioSink {
 
     // Finish writing any remaining output to the track.
     if (outputBuffer != null) {
-      writeBuffer(outputBuffer, C.TIME_UNSET);
+      if (writeBuffer(outputBuffer, C.TIME_UNSET)) {
+        return false;
+      }
       if (outputBuffer != null) {
         return false;
       }

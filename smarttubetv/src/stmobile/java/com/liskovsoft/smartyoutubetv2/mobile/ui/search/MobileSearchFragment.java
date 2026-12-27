@@ -444,7 +444,12 @@ public class MobileSearchFragment extends Fragment implements SearchView {
             }
             updateFilterButton();
             if (s.length() == 0) {
-                // Cleared box: show recent searches again (empty when history is disabled).
+                // Cleared box: show recent searches again (empty when history or incognito is disabled).
+                if (getContext() != null
+                        && com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileIncognitoPrefs.isEnabled(getContext())) {
+                    mWantSuggestions = false;
+                    return;
+                }
                 mWantSuggestions = true;
                 loadSuggestions("");
                 return;

@@ -430,6 +430,10 @@ final class ModernPlayerChrome {
         mScreenLocked = false;
     }
 
+    boolean isChromeShown() {
+        return mChromeShown;
+    }
+
     /** Show the chrome with smooth fade transitions when the Leanback overlay state toggles. */
     void sync() {
         boolean allowed = mHost.modernChromeAllowed();
@@ -445,6 +449,7 @@ final class ModernPlayerChrome {
         }
         if (show != mChromeShown) {
             mChromeShown = show;
+            mHost.syncSpinnerVisibility();
             if (show) {
                 KakashiMotion.fadeIn(mRoot, 150);
                 // Immediately switch back to 200ms smooth seekbar polling when controls become visible.
@@ -1310,8 +1315,10 @@ final class ModernPlayerChrome {
         rows.add(new Action(R.id.action_mobile_back, mActivity.getString(R.string.mobile_player_back_to_settings)));
         for (int[] opt : options) {
             String raw = mActivity.getString(opt[1]);
+            int activeMinutes = SleepTimerController.activeMinutes();
             boolean selected = (opt[0] == SleepTimerController.MODE_OFF && !SleepTimerController.isActive())
-                    || (opt[0] == SleepTimerController.MODE_END_OF_VIDEO && SleepTimerController.isEndOfVideo());
+                    || (opt[0] == SleepTimerController.MODE_END_OF_VIDEO && SleepTimerController.isEndOfVideo())
+                    || (opt[0] > 0 && opt[0] == activeMinutes);
             rows.add(new SleepTimerAction(opt[0], selected ? "✓  " + raw : raw, raw));
         }
         mSheetTitle.setText(R.string.mobile_sleep_timer_title);

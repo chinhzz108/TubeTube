@@ -250,7 +250,21 @@ public final class MobileCommentComposer {
             try (Response resp = client.newCall(rb.build()).execute()) {
                 ResponseBody body = resp.body();
                 if (resp.isSuccessful() && body != null) {
-                    byte[] rawBytes = body.bytes();
+                    java.io.InputStream is = body.byteStream();
+                    java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream(16384);
+                    byte[] buf = new byte[8192];
+                    int total = 0;
+                    int maxBytes = 4 * 1024 * 1024;
+                    int n;
+                    while ((n = is.read(buf)) > 0) {
+                        int keep = Math.min(n, maxBytes - total);
+                        if (keep > 0) {
+                            bos.write(buf, 0, keep);
+                            total += keep;
+                        }
+                        if (total >= maxBytes) break;
+                    }
+                    byte[] rawBytes = bos.toByteArray();
                     String extracted = TubeTubeRustBridge.isNativeLoaded()
                             ? TubeTubeRustBridge.extractJsonStringField(rawBytes, "createCommentParams")
                             : extractJsonStringField(new String(rawBytes, java.nio.charset.Charset.forName("UTF-8")), "createCommentParams");

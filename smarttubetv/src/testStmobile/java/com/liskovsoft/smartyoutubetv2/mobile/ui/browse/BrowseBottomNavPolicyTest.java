@@ -24,7 +24,10 @@ public class BrowseBottomNavPolicyTest {
         assertFalse(BrowseBottomNavPolicy.isTabSelected(3, MediaGroup.TYPE_USER_PLAYLISTS, hideShorts));
         assertFalse(BrowseBottomNavPolicy.isTabSelected(1, MediaGroup.TYPE_HISTORY, hideShorts));
 
-        // Top pill strip hides History/Shorts/Subscriptions (already in bottom nav) and keeps Playlists accessible.
+        // Top pill strip hides Home/Notifications/History/Shorts/Subscriptions (already in nav/top bar)
+        // and keeps Playlists accessible right up front.
+        assertTrue(BrowseBottomNavPolicy.shouldHideSectionPill(MediaGroup.TYPE_HOME, hideShorts));
+        assertTrue(BrowseBottomNavPolicy.shouldHideSectionPill(MediaGroup.TYPE_NOTIFICATIONS, hideShorts));
         assertTrue(BrowseBottomNavPolicy.shouldHideSectionPill(MediaGroup.TYPE_HISTORY, hideShorts));
         assertTrue(BrowseBottomNavPolicy.shouldHideSectionPill(MediaGroup.TYPE_SHORTS, hideShorts));
         assertTrue(BrowseBottomNavPolicy.shouldHideSectionPill(MediaGroup.TYPE_SUBSCRIPTIONS, hideShorts));

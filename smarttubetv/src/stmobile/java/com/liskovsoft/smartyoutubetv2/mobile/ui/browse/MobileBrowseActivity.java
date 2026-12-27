@@ -118,10 +118,6 @@ public class MobileBrowseActivity extends MobileActivity {
             return;
         }
         mLastHomeBackMs = 0L;
-        if (MiniPlayerState.isMinimised()) {
-            moveTaskToBack(true);
-            return;
-        }
         moveTaskToBack(true);
     }
 
@@ -146,6 +142,14 @@ public class MobileBrowseActivity extends MobileActivity {
             sCurrentInstance = null;
         }
         super.onDestroy();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (MobileSettingsRows.consumeThemeChanged()) {
+            recreate();
+        }
     }
 
     private void deliverTargetSectionIfPresent(@Nullable Intent intent) {

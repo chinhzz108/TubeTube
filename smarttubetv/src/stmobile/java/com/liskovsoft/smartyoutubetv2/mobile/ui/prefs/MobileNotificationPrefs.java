@@ -33,11 +33,14 @@ public final class MobileNotificationPrefs {
     private static final String PREFS_NAME = "mobile_notification_prefs";
     private static final String CACHE_KEY_HISTORY = "notifications_history";
     private static final String SEEN_VAULT_FILE = "notifications_seen.ttns";
+    private static final String BELL_SEEN_VAULT_FILE = "notifications_bell_seen.ttns";
     private static final Charset UTF_8 = Charset.forName("UTF-8");
     private static final String KEY_ENABLED = "enabled";
     private static final String KEY_BELL_ONLY = "bell_only";
+    private static final String KEY_BELL_SEEDED = "bell_seeded";
     private static final String KEY_PROMPTED = "prompted";
     private static final String KEY_SEEN = "seen_ids";
+    private static final String KEY_BELL_SEEN = "bell_seen_ids";
     private static final String KEY_HISTORY = "history";
     private static final String KEY_UNREAD = "has_unread";
     private static final String HISTORY_TIME = "t";
@@ -95,69 +98,105 @@ public final class MobileNotificationPrefs {
         }
     }
 
+    public static boolean isBellSeeded(Context context) {
+        return prefs(context).getBoolean(KEY_BELL_SEEDED, false);
+    }
+
+    public static void setBellSeeded(Context context, boolean seeded) {
+        prefs(context).edit().putBoolean(KEY_BELL_SEEDED, seeded).apply();
+    }
+
+    public static LinkedHashSet<String> getBellSeenIds(Context context) {
+        synchronized (HISTORY_LOCK) {
+            return loadSeenFromVault(context, BELL_SEEN_VAULT_FILE, KEY_BELL_SEEN);
+        }
+    }
+
+    public static void saveBellSeenIds(Context context, Collection<String> freshest, Collection<String> older) {
+        synchronized (HISTORY_LOCK) {
+            saveSeenToVault(context, BELL_SEEN_VAULT_FILE, KEY_BELL_SEEN, freshest, older);
+        }
+    }
+
     public static LinkedHashSet<String> getSeenIds(Context context) {
         synchronized (HISTORY_LOCK) {
-            LinkedHashSet<String> result = new LinkedHashSet<>();
-            if (TubeTubeRustBridge.isNativeLoaded()) {
-                String path = seenVaultPath(context);
-                byte[] raw = TubeTubeRustBridge.notifSeenLoad(path);
-                if (raw != null && raw.length > 0) {
-                    parseNewlineIdsInto(new String(raw, UTF_8), result);
-                    return result;
-                }
-                // One-time migration off legacy XML SharedPreferences -> compact Rust TTNS vault
-                String legacy = prefs(context).getString(KEY_SEEN, null);
-                if (!TextUtils.isEmpty(legacy)) {
-                    parseNewlineIdsInto(legacy, result);
-                    byte[] legacyBytes = legacy.getBytes(UTF_8);
-                    if (TubeTubeRustBridge.notifSeenSave(path, legacyBytes, null, MAX_SEEN)) {
-                        prefs(context).edit().remove(KEY_SEEN).apply();
-                    }
-                }
+            return loadSeenFromVault(context, SEEN_VAULT_FILE, KEY_SEEN);
+        }
+    }
+
+    private static LinkedHashSet<String> loadSeenFromVault(Context context, String fileName, String prefKey) {
+        LinkedHashSet<String> result = new LinkedHashSet<>();
+        if (TubeTubeRustBridge.isNativeLoaded()) {
+            String path = vaultPath(context, fileName);
+            byte[] raw = TubeTubeRustBridge.notifSeenLoad(path);
+            if (raw != null && raw.length > 0) {
+                parseNewlineIdsInto(new String(raw, UTF_8), result);
                 return result;
             }
-            String raw = prefs(context).getString(KEY_SEEN, null);
-            if (!TextUtils.isEmpty(raw)) {
-                parseNewlineIdsInto(raw, result);
+            // One-time migration off legacy XML SharedPreferences -> compact Rust TTNS vault
+            String legacy = prefs(context).getString(prefKey, null);
+            if (!TextUtils.isEmpty(legacy)) {
+                parseNewlineIdsInto(legacy, result);
+                byte[] legacyBytes = legacy.getBytes(UTF_8);
+                if (TubeTubeRustBridge.notifSeenSave(path, legacyBytes, null, MAX_SEEN)) {
+                    prefs(context).edit().remove(prefKey).apply();
+                }
             }
             return result;
         }
+        String raw = prefs(context).getString(prefKey, null);
+        if (!TextUtils.isEmpty(raw)) {
+            parseNewlineIdsInto(raw, result);
+        }
+        return result;
     }
 
     public static void saveSeenIds(Context context, Collection<String> freshest, Collection<String> older) {
         synchronized (HISTORY_LOCK) {
-            if (TubeTubeRustBridge.isNativeLoaded()) {
-                byte[] fBytes = joinIdsUtf8(freshest);
-                byte[] oBytes = joinIdsUtf8(older);
-                if (TubeTubeRustBridge.notifSeenSave(seenVaultPath(context), fBytes, oBytes, MAX_SEEN)) {
-                    if (prefs(context).contains(KEY_SEEN)) {
-                        prefs(context).edit().remove(KEY_SEEN).apply();
-                    }
-                    return;
-                }
-            }
-            LinkedHashSet<String> merged = new LinkedHashSet<>();
-            if (freshest != null) {
-                merged.addAll(freshest);
-            }
-            if (older != null) {
-                merged.addAll(older);
-            }
-
-            List<String> capped = new ArrayList<>(merged);
-            if (capped.size() > MAX_SEEN) {
-                capped = capped.subList(0, MAX_SEEN);
-            }
-
-            prefs(context).edit().putString(KEY_SEEN, TextUtils.join(DELIM, capped)).apply();
+            saveSeenToVault(context, SEEN_VAULT_FILE, KEY_SEEN, freshest, older);
         }
+    }
+
+    private static void saveSeenToVault(Context context, String fileName, String prefKey,
+                                        Collection<String> freshest, Collection<String> older) {
+        if (TubeTubeRustBridge.isNativeLoaded()) {
+            byte[] fBytes = joinIdsUtf8(freshest);
+            byte[] oBytes = joinIdsUtf8(older);
+            if (TubeTubeRustBridge.notifSeenSave(vaultPath(context, fileName), fBytes, oBytes, MAX_SEEN)) {
+                if (prefs(context).contains(prefKey)) {
+                    prefs(context).edit().remove(prefKey).apply();
+                }
+                return;
+            }
+        }
+        LinkedHashSet<String> merged = new LinkedHashSet<>();
+        if (freshest != null) {
+            merged.addAll(freshest);
+        }
+        if (older != null) {
+            merged.addAll(older);
+        }
+
+        List<String> capped = new ArrayList<>(merged);
+        if (capped.size() > MAX_SEEN) {
+            capped = capped.subList(0, MAX_SEEN);
+        }
+
+        prefs(context).edit().putString(prefKey, TextUtils.join(DELIM, capped)).apply();
     }
 
     public static void clearSeenIds(Context context) {
         synchronized (HISTORY_LOCK) {
             sAccountEpoch.incrementAndGet();
-            prefs(context).edit().remove(KEY_SEEN).remove(KEY_HISTORY).putBoolean(KEY_UNREAD, false).apply();
-            TubeTubeRustBridge.notifSeenClear(seenVaultPath(context));
+            prefs(context).edit()
+                    .remove(KEY_SEEN)
+                    .remove(KEY_BELL_SEEN)
+                    .remove(KEY_HISTORY)
+                    .putBoolean(KEY_BELL_SEEDED, false)
+                    .putBoolean(KEY_UNREAD, false)
+                    .apply();
+            TubeTubeRustBridge.notifSeenClear(vaultPath(context, SEEN_VAULT_FILE));
+            TubeTubeRustBridge.notifSeenClear(vaultPath(context, BELL_SEEN_VAULT_FILE));
             RustFeedCache.clear(context, CACHE_KEY_HISTORY);
         }
     }
@@ -307,8 +346,8 @@ public final class MobileNotificationPrefs {
         return cached;
     }
 
-    private static String seenVaultPath(Context context) {
-        return new File(context.getApplicationContext().getCacheDir(), SEEN_VAULT_FILE).getAbsolutePath();
+    private static String vaultPath(Context context, String fileName) {
+        return new File(context.getApplicationContext().getCacheDir(), fileName).getAbsolutePath();
     }
 
     private static void parseNewlineIdsInto(String raw, LinkedHashSet<String> out) {

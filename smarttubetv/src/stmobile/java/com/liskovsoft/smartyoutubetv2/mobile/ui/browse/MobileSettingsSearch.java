@@ -39,7 +39,10 @@ final class MobileSettingsSearch {
             }
             final int pos = i;
             AppDialogPresenter.setCaptureListener((title, categories) ->
-                    index.addAll(SettingsSearchIndex.fromCategories(pos, item.title, categories)));
+                    index.addAll(SettingsSearchIndex.fromCategories(
+                            pos, item.title,
+                            com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs.MobileAppDialogAdapter
+                                    .filterCategoriesForPhone(categories))));
             try {
                 item.onClick.run();
             } catch (RuntimeException e) {

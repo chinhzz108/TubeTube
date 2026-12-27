@@ -416,8 +416,14 @@ public class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.ViewHolder> 
                                 e.getX() - mDownX, e.getY() - mDownY, mTouchSlop, true);
                         if (action != ChannelSwipeGuardPolicy.ACTION_UNDECIDED) {
                             mDecision = action;
-                            parent.requestDisallowInterceptTouchEvent(
-                                    action == ChannelSwipeGuardPolicy.ACTION_LOCK_SHELF);
+                            // Keep ViewPager2 locked on horizontal shelf drags; on vertical drags
+                            // only release when NOT inside a ViewPager2 host (so tab_grid keeps
+                            // its horizontal lock against diagonal vertical scrolls).
+                            if (action == ChannelSwipeGuardPolicy.ACTION_LOCK_SHELF) {
+                                parent.requestDisallowInterceptTouchEvent(true);
+                            } else if (!isInsideViewPager2(rv)) {
+                                parent.requestDisallowInterceptTouchEvent(false);
+                            }
                         }
                     } else if (mDecision == ChannelSwipeGuardPolicy.ACTION_LOCK_SHELF) {
                         parent.requestDisallowInterceptTouchEvent(true);
@@ -440,6 +446,17 @@ public class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.ViewHolder> 
 
         @Override
         public void onRequestDisallowInterceptTouchEvent(boolean disallowIntercept) {
+        }
+
+        private static boolean isInsideViewPager2(View view) {
+            ViewParent p = view.getParent();
+            while (p != null) {
+                if (p instanceof androidx.viewpager2.widget.ViewPager2) {
+                    return true;
+                }
+                p = p.getParent();
+            }
+            return false;
         }
     }
 }

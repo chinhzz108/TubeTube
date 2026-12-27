@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sleek modern Chidori-cyan indeterminate buffering ring (replaces legacy 2012 Holo spinner). -->
+<rotate xmlns:android="http://schemas.android.com/apk/res/android"
+    android:fromDegrees="0"
+    android:pivotX="50%"
+    android:pivotY="50%"
+    android:toDegrees="1080">
+    <shape
+        android:innerRadiusRatio="2.6"
+        android:shape="ring"
+        android:thickness="3.5dp"
+        android:useLevel="false">
+        <gradient
+            android:endColor="#FF38BDF8"
+            android:startColor="#0038BDF8"
+            android:type="sweep"
+            android:useLevel="false" />
+    </shape>
+</rotate>
