@@ -144,14 +144,6 @@ public class MobileBrowseActivity extends MobileActivity {
         super.onDestroy();
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (MobileSettingsRows.consumeThemeChanged()) {
-            recreate();
-        }
-    }
-
     private void deliverTargetSectionIfPresent(@Nullable Intent intent) {
         if (intent == null) {
             return;

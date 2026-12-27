@@ -43,7 +43,7 @@ import java.util.WeakHashMap;
  * Radio behavior is enforced locally — picking an item in a radio category clears the
  * selected state of its siblings via {@code onSelect(false)} before activating the new one.
  */
-class MobileAppDialogAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+public class MobileAppDialogAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     private static final int TYPE_HEADER = 0;
     private static final int TYPE_OPTION = 1;
     private static final int TYPE_LONG_TEXT = 2;
