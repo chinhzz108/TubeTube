@@ -885,7 +885,7 @@ final class ModernPlayerChrome {
         String speedLabel = formatSpeed(mHost.getSpeed());
         Action quickSpeed = new Action(R.id.action_mobile_quick_speed,
                 mActivity.getString(R.string.mobile_player_speed_row, speedLabel));
-        quickSpeed.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.ic_quick_speed));
+        quickSpeed.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.tt_asset_player_ic_speed));
         actions.add(quickSpeed);
 
         boolean looping = PlayerData.instance(mActivity).getPlaybackMode() == PlayerConstants.PLAYBACK_MODE_ONE;
@@ -904,13 +904,13 @@ final class ModernPlayerChrome {
         if (chapters != null && !chapters.isEmpty()) {
             Action chaptersRow = new Action(R.id.action_mobile_chapters,
                     mActivity.getString(R.string.mobile_player_chapters_row, chapters.size()));
-            chaptersRow.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.ic_chapters));
+            chaptersRow.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.tt_asset_player_ic_chapters));
             actions.add(chaptersRow);
         }
 
         Action sleepTimer = new Action(R.id.action_mobile_sleep_timer,
                 mActivity.getString(R.string.mobile_sleep_timer_row, SleepTimerController.statusLabel(mActivity)));
-        sleepTimer.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.ic_sleep_timer));
+        sleepTimer.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.tt_asset_player_ic_sleep));
         actions.add(sleepTimer);
 
         Action lockScreen = new Action(R.id.action_mobile_lock_screen,
@@ -923,14 +923,14 @@ final class ModernPlayerChrome {
         if (curVideo != null && !TextUtils.isEmpty(curVideo.videoId) && !curVideo.isLive) {
             Action transcriptRow = new Action(R.id.action_mobile_transcript,
                     mActivity.getString(R.string.mobile_transcript_row));
-            transcriptRow.setIcon(mCc.getDrawable());
+            transcriptRow.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.tt_asset_player_ic_transcript));
             actions.add(transcriptRow);
         }
 
         boolean stableOn = MobileAudioFxPrefs.isStableVolumeEnabled(mActivity);
         Action stableRow = new Action(R.id.action_mobile_stable_volume,
                 mActivity.getString(stableOn ? R.string.mobile_stable_volume_on : R.string.mobile_stable_volume_off));
-        stableRow.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.ic_modern_settings));
+        stableRow.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.tt_asset_player_ic_bluetooth));
         actions.add(stableRow);
 
         boolean eqOn = MobileAudioFxPrefs.isEqEnabled(mActivity);
@@ -939,18 +939,18 @@ final class ModernPlayerChrome {
                 : mActivity.getString(R.string.mobile_notifications_option_off);
         Action eqRow = new Action(R.id.action_mobile_equalizer,
                 mActivity.getString(R.string.mobile_equalizer_row, eqSummary));
-        eqRow.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.ic_modern_settings));
+        eqRow.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.tt_asset_player_ic_eq));
         actions.add(eqRow);
 
         boolean ambientOn = MobileAmbientPrefs.isEnabled(mActivity);
         Action ambientRow = new Action(R.id.action_mobile_ambient_mode,
                 mActivity.getString(ambientOn ? R.string.mobile_ambient_mode_on : R.string.mobile_ambient_mode_off));
-        ambientRow.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.settings_theme));
+        ambientRow.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.tt_asset_player_ic_ambient));
         actions.add(ambientRow);
 
         Action queueRow = new Action(R.id.action_mobile_queue_manage,
                 mActivity.getString(R.string.mobile_queue_row));
-        queueRow.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.ic_modern_more));
+        queueRow.setIcon(ContextCompat.getDrawable(mActivity, R.drawable.tt_asset_player_ic_queue));
         actions.add(queueRow);
 
         if (audioTrackChoices().size() > 1) { // dubbed / multi-language audio only
@@ -1630,6 +1630,9 @@ final class ModernPlayerChrome {
             Drawable icon = action.getIcon();
             holder.icon.setImageDrawable(icon != null ? icon.getConstantState() != null
                     ? icon.getConstantState().newDrawable().mutate() : icon : null);
+            boolean duotoneIcon = action.getId() == R.id.action_mobile_stable_volume
+                    || action.getId() == R.id.action_mobile_equalizer
+                    || action.getId() == R.id.action_mobile_ambient_mode;
             boolean highlightToggle = (action.getId() == R.id.action_mobile_auto_skip && isAutoSkipEnabledForCurrentVideo())
                     || (action.getId() == R.id.action_mobile_quick_loop
                         && PlayerData.instance(mActivity).getPlaybackMode() == PlayerConstants.PLAYBACK_MODE_ONE)
@@ -1639,7 +1642,9 @@ final class ModernPlayerChrome {
                         && MobileAudioFxPrefs.isEqEnabled(mActivity))
                     || (action.getId() == R.id.action_mobile_ambient_mode
                         && MobileAmbientPrefs.isEnabled(mActivity));
-            tint(holder.icon, highlightToggle);
+            // Keep colorful duotone player assets vibrant; highlight their label text when toggled on.
+            tint(holder.icon, highlightToggle && !duotoneIcon);
+            holder.label.setTextColor(highlightToggle && duotoneIcon ? ACTIVE_TINT : 0xFFFFFFFF);
             CharSequence label = action.getLabel1() != null ? action.getLabel1() : action.getLabel2();
             holder.label.setText(label != null ? label : "");
             holder.itemView.setOnClickListener(v -> {

@@ -13,6 +13,7 @@ import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsItem;
+import com.liskovsoft.smartyoutubetv2.mobile.notifications.MobileNotificationsLoader;
 import com.liskovsoft.smartyoutubetv2.mobile.notifications.NotificationPollWorker;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.MobileOfflineActivity;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineDialogs;
@@ -26,6 +27,7 @@ import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.SingleVideoDiskCache;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileAmbientPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileCardAvatarPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDataSaverPrefs;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDecorPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileIncognitoPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileInlinePreviewPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileNotificationPrefs;
@@ -55,19 +57,22 @@ public final class MobileSettingsRows {
     private static final int REQ_POST_NOTIFICATIONS = 4712;
     private static volatile boolean sThemeChanged;
 
-    /** Bundled result holding display rows, live subtitles, and all searchable items. */
+    /** Bundled result holding display rows, live subtitles, icon badges, and all searchable items. */
     static final class BuiltSettings {
         final List<SettingsItem> items;
         final Map<SettingsItem, String> subtitles;
+        final Map<SettingsItem, Integer> badges;
         final List<SettingsItem> allSearchItems;
         final Set<SettingsItem> scannable;
 
         BuiltSettings(List<SettingsItem> items,
                       Map<SettingsItem, String> subtitles,
+                      Map<SettingsItem, Integer> badges,
                       List<SettingsItem> allSearchItems,
                       Set<SettingsItem> scannable) {
             this.items = items;
             this.subtitles = subtitles;
+            this.badges = badges;
             this.allSearchItems = allSearchItems;
             this.scannable = scannable;
         }
@@ -165,6 +170,7 @@ public final class MobileSettingsRows {
     static BuiltSettings buildStructured(@Nullable Activity context, @Nullable List<SettingsItem> upstreamItems) {
         List<SettingsItem> items = new ArrayList<>();
         Map<SettingsItem, String> subtitles = new IdentityHashMap<>();
+        Map<SettingsItem, Integer> badges = new IdentityHashMap<>();
         List<SettingsItem> allSearch = new ArrayList<>();
         Set<SettingsItem> scannable = new HashSet<>();
 
@@ -173,7 +179,7 @@ public final class MobileSettingsRows {
                 items.addAll(upstreamItems);
                 allSearch.addAll(upstreamItems);
             }
-            return new BuiltSettings(items, subtitles, allSearch, scannable);
+            return new BuiltSettings(items, subtitles, badges, allSearch, scannable);
         }
 
         registerPhoneDialogFilters(context);
@@ -216,7 +222,7 @@ public final class MobileSettingsRows {
         // 1. Account
         for (SettingsItem item : topUpstream) {
             if (accountsTitle.equals(item.title)) {
-                addRow(items, allSearch, item, null, subtitles);
+                addRow(items, allSearch, item, null, R.drawable.tt_asset_badge_account, subtitles, badges);
             }
         }
 
@@ -224,7 +230,14 @@ public final class MobileSettingsRows {
         addRow(items, allSearch,
                 new SettingsItem(context.getString(R.string.mobile_theme_title),
                         () -> showThemePicker(context), R.drawable.settings_theme),
-                themeSummary(context), subtitles);
+                themeSummary(context), R.drawable.tt_asset_badge_theme, subtitles, badges);
+
+        // 2b. Decor & 100-Asset Pack (Color Accent Themes + Kakashi Motifs + Live 100-Asset Gallery)
+        addRow(items, allSearch,
+                new SettingsItem(context.getString(R.string.mobile_decor_title),
+                        () -> MobileAssetGalleryDialog.show(context, () -> notifySettingsChanged(context)),
+                        R.drawable.tt_asset_motif_sparkle_burst),
+                decorSummary(context), R.drawable.tt_asset_badge_decor, subtitles, badges);
 
         // 3. Playback controls (Player style, Swipe gestures, Hold 2x, Mini-player)
         List<SettingsItem> playbackSubItems = buildPlaybackSubItems(context);
@@ -233,19 +246,19 @@ public final class MobileSettingsRows {
                         () -> showSubmenu(context, context.getString(R.string.mobile_settings_playback_group),
                                 playbackSubItems),
                         R.drawable.settings_player_style),
-                playbackSummary(context), subtitles);
+                playbackSummary(context), R.drawable.tt_asset_badge_playback, subtitles, badges);
         allSearch.addAll(playbackSubItems);
 
         // 4. Audio Equalizer
         addRow(items, allSearch,
                 new SettingsItem(context.getString(R.string.mobile_equalizer_title),
                         () -> MobileAudioFxDialog.show(context, null), R.drawable.settings_player_style),
-                null, subtitles);
+                null, R.drawable.tt_asset_badge_equalizer, subtitles, badges);
 
         // 5. Subtitles (and any other kept top-level upstream items)
         for (SettingsItem item : topUpstream) {
             if (!accountsTitle.equals(item.title)) {
-                addRow(items, allSearch, item, null, subtitles);
+                addRow(items, allSearch, item, null, R.drawable.tt_asset_badge_subtitles, subtitles, badges);
             }
         }
 
@@ -253,25 +266,28 @@ public final class MobileSettingsRows {
         addRow(items, allSearch,
                 new SettingsItem(context.getString(R.string.mobile_notifications_title),
                         () -> showNotificationsToggle(context), R.drawable.settings_notifications),
-                notificationsSummary(context), subtitles);
+                notificationsSummary(context), R.drawable.tt_asset_badge_notifications, subtitles, badges);
 
         // 7. Data saver (4G/5G)
         addRow(items, allSearch,
                 new SettingsItem(context.getString(R.string.mobile_data_saver_title),
                         () -> showDataSaverToggle(context), R.drawable.settings_player_style),
-                onOffSummary(context, MobileDataSaverPrefs.isEnabled(context)), subtitles);
+                onOffSummary(context, MobileDataSaverPrefs.isEnabled(context)),
+                R.drawable.tt_asset_badge_datasaver, subtitles, badges);
 
         // 8. Hide Shorts
         addRow(items, allSearch,
                 new SettingsItem(context.getString(R.string.mobile_hide_shorts_title),
                         () -> showHideShortsToggle(context), R.drawable.ic_shorts_nav_shorts),
-                onOffSummary(context, MobileShortsPrefs.isHidden(context)), subtitles);
+                onOffSummary(context, MobileShortsPrefs.isHidden(context)),
+                R.drawable.tt_asset_badge_shorts, subtitles, badges);
 
         // 9. Incognito
         addRow(items, allSearch,
                 new SettingsItem(context.getString(R.string.mobile_incognito_title),
                         () -> showIncognitoToggle(context), R.drawable.browse_title_account),
-                onOffSummary(context, MobileIncognitoPrefs.isEnabled(context)), subtitles);
+                onOffSummary(context, MobileIncognitoPrefs.isEnabled(context)),
+                R.drawable.tt_asset_badge_incognito, subtitles, badges);
 
         // 10. Offline saved videos
         if (OfflineSupport.isSupported()) {
@@ -279,7 +295,7 @@ public final class MobileSettingsRows {
                     new SettingsItem(context.getString(R.string.mobile_offline_drawer_entry),
                             () -> context.startActivity(new Intent(context, MobileOfflineActivity.class)),
                             R.drawable.ic_modern_save),
-                    null, subtitles);
+                    null, R.drawable.tt_asset_badge_offline, subtitles, badges);
         }
 
         // 11. Advanced (power-user settings tucked cleanly out of sight)
@@ -289,7 +305,8 @@ public final class MobileSettingsRows {
                         () -> showSubmenu(context, context.getString(R.string.mobile_settings_advanced_group),
                                 advancedItems),
                         R.drawable.ic_modern_settings),
-                context.getString(R.string.mobile_settings_advanced_summary), subtitles);
+                context.getString(R.string.mobile_settings_advanced_summary),
+                R.drawable.tt_asset_badge_advanced, subtitles, badges);
         allSearch.addAll(advancedItems);
 
         // 12. Check for updates & About
@@ -298,14 +315,14 @@ public final class MobileSettingsRows {
                         ReleaseNotes.displayTag(BuildConfig.VERSION_NAME)),
                         () -> MobileUpdateFlow.checkInteractive(context, null),
                         R.drawable.ic_settings_update),
-                null, subtitles);
+                null, R.drawable.tt_asset_badge_update, subtitles, badges);
         addRow(items, allSearch,
                 new SettingsItem(context.getString(R.string.mobile_about_drawer_entry),
                         () -> context.startActivity(new Intent(context, MobileAboutActivity.class)),
                         R.drawable.ic_brand_logo),
-                null, subtitles);
+                null, R.drawable.tt_asset_badge_about, subtitles, badges);
 
-        return new BuiltSettings(items, subtitles, allSearch, scannable);
+        return new BuiltSettings(items, subtitles, badges, allSearch, scannable);
     }
 
     private static List<SettingsItem> buildPlaybackSubItems(Activity context) {
@@ -371,13 +388,24 @@ public final class MobileSettingsRows {
     }
 
     private static void addRow(List<SettingsItem> items, List<SettingsItem> allSearch,
-                               SettingsItem item, @Nullable String subtitle,
-                               Map<SettingsItem, String> subtitles) {
+                               SettingsItem item, @Nullable String subtitle, int badgeResId,
+                               Map<SettingsItem, String> subtitles,
+                               Map<SettingsItem, Integer> badges) {
         items.add(item);
         allSearch.add(item);
         if (subtitle != null && !subtitle.isEmpty()) {
             subtitles.put(item, subtitle);
         }
+        if (badgeResId > 0) {
+            badges.put(item, badgeResId);
+        }
+    }
+
+    private static String decorSummary(Context ctx) {
+        boolean vi = MobileNotificationsLoader.isVietnamese(ctx);
+        MobileDecorPrefs.AccentPack pack = MobileDecorPrefs.getAccentPack(ctx);
+        MobileDecorPrefs.HeaderMotif motif = MobileDecorPrefs.getHeaderMotif(ctx);
+        return pack.displayName(vi) + " · " + motif.displayName(vi);
     }
 
     private static String themeSummary(Context ctx) {

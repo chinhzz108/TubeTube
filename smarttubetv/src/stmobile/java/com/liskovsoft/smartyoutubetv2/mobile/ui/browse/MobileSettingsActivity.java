@@ -18,6 +18,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsItem;
 import com.liskovsoft.smartyoutubetv2.common.misc.AppDataSourceManager;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.MobileActivity;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs.SettingsSearchTarget;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDecorPrefs;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 
 import java.util.List;
@@ -35,6 +36,7 @@ public class MobileSettingsActivity extends MobileActivity {
     private RecyclerView mResults;
     private View mEmpty;
     private EditText mSearchBox;
+    private View mAccentLine;
 
     public static void start(Context context, boolean fromPlayer) {
         Intent intent = new Intent(context, MobileSettingsActivity.class);
@@ -58,25 +60,34 @@ public class MobileSettingsActivity extends MobileActivity {
         setContentView(R.layout.mobile_settings_activity);
 
         findViewById(R.id.btn_back).setOnClickListener(v -> finish());
+        mAccentLine = findViewById(R.id.settings_accent_line);
+        applyDecorAccentLine();
 
         mUpstream = AppDataSourceManager.instance().getSettingItems(this);
         mBuilt = MobileSettingsRows.buildStructured(this, mUpstream);
 
         RecyclerView list = findViewById(R.id.settings_list);
         list.setLayoutManager(new LinearLayoutManager(this));
-        mAdapter = new SettingsItemAdapter(mBuilt.items, mBuilt.subtitles);
+        mAdapter = new SettingsItemAdapter(mBuilt.items, mBuilt.subtitles, mBuilt.badges);
         list.setAdapter(mAdapter);
 
         setupSearch();
     }
 
+    private void applyDecorAccentLine() {
+        if (mAccentLine != null) {
+            mAccentLine.setBackgroundResource(MobileDecorPrefs.getAccentPack(this).bannerResId);
+        }
+    }
+
     void reloadSettingsRows() {
+        applyDecorAccentLine();
         if (mUpstream == null) {
             mUpstream = AppDataSourceManager.instance().getSettingItems(this);
         }
         mBuilt = MobileSettingsRows.buildStructured(this, mUpstream);
         if (mAdapter != null) {
-            mAdapter.replaceAll(mBuilt.items, mBuilt.subtitles);
+            mAdapter.replaceAll(mBuilt.items, mBuilt.subtitles, mBuilt.badges);
         }
     }
 

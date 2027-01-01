@@ -18,6 +18,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.mobile.nativecore.TubeTubeRustBridge;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.channel.ChannelSwipeGuardPolicy;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileAssetCatalog;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 
 import java.util.ArrayList;
@@ -261,6 +262,9 @@ public class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.ViewHolder> 
         int shelfKey = rawId != 0 ? rawId : -(position + 1);
         holder.boundShelfKey = shelfKey;
         holder.title.setText(mTitles.get(position));
+        if (holder.accentBar != null) {
+            holder.accentBar.setBackgroundResource(MobileAssetCatalog.shelfBarForIndex(position));
+        }
         if (holder.scrollEndListener != null) {
             holder.scrollEndListener.reset();
         }
@@ -302,6 +306,7 @@ public class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.ViewHolder> 
     }
 
     static class ViewHolder extends RecyclerView.ViewHolder {
+        final View accentBar;
         final TextView title;
         final RecyclerView list;
         int boundShelfKey = Integer.MIN_VALUE;
@@ -309,6 +314,7 @@ public class ShelfAdapter extends RecyclerView.Adapter<ShelfAdapter.ViewHolder> 
 
         ViewHolder(View itemView) {
             super(itemView);
+            accentBar = itemView.findViewById(R.id.shelf_accent_bar);
             title = itemView.findViewById(R.id.shelf_title);
             list = itemView.findViewById(R.id.shelf_list);
         }

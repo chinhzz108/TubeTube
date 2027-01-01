@@ -46,6 +46,11 @@
             android:background="?android:attr/selectableItemBackground" />
     </LinearLayout>
 
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="2dp"
+        android:background="@drawable/tt_asset_deco_toolbar_accent" />
+
     <TextView
         android:id="@+id/offline_usage"
         android:layout_width="match_parent"
@@ -64,15 +69,31 @@
         android:textColor="@color/mobile_text_primary"
         android:textSize="14sp" />
 
-    <TextView
+    <LinearLayout
         android:id="@+id/offline_empty"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:padding="24dp"
-        android:text="@string/mobile_offline_empty"
-        android:textColor="@color/mobile_text_secondary"
-        android:textSize="15sp"
-        android:visibility="gone" />
+        android:orientation="vertical"
+        android:gravity="center_horizontal"
+        android:padding="28dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:layout_width="88dp"
+            android:layout_height="88dp"
+            android:layout_marginBottom="14dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/tt_asset_illus_empty_offline"
+            android:contentDescription="@null" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="@string/mobile_offline_empty"
+            android:textColor="@color/mobile_text_secondary"
+            android:textSize="15sp" />
+    </LinearLayout>
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/offline_list"

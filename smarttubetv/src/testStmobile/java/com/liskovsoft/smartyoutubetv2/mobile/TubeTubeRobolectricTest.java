@@ -9,7 +9,11 @@ import android.content.pm.PackageManager;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineStore;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.SavedVideo;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.TextLinks;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileAssetCatalog;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDecorPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileNotificationPrefs;
+
+import androidx.core.content.ContextCompat;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -180,5 +184,26 @@ public class TubeTubeRobolectricTest {
             //noinspection ResultOfMethodCallIgnored
             root.delete();
         }
+    }
+
+    @Test
+    public void allOneHundredAssetsResolveAndInflateAndDecorPrefsPersist() {
+        Application app = RuntimeEnvironment.getApplication();
+        MobileAssetCatalog.AssetEntry[] entries = MobileAssetCatalog.allEntries();
+        assertEquals(100, entries.length);
+
+        LinkedHashSet<Integer> resIds = new LinkedHashSet<>();
+        for (MobileAssetCatalog.AssetEntry entry : entries) {
+            assertTrue("Missing R.drawable for " + entry.key, entry.drawableResId != 0);
+            assertTrue("Duplicate R.drawable for " + entry.key, resIds.add(entry.drawableResId));
+            assertNotNull("Failed to inflate drawable " + entry.key,
+                    ContextCompat.getDrawable(app, entry.drawableResId));
+        }
+        assertEquals(100, resIds.size());
+
+        MobileDecorPrefs.setAccentPack(app, MobileDecorPrefs.AccentPack.SHARINGAN);
+        MobileDecorPrefs.setHeaderMotif(app, MobileDecorPrefs.HeaderMotif.ANBU);
+        assertEquals(MobileDecorPrefs.AccentPack.SHARINGAN, MobileDecorPrefs.getAccentPack(app));
+        assertEquals(MobileDecorPrefs.HeaderMotif.ANBU, MobileDecorPrefs.getHeaderMotif(app));
     }
 }

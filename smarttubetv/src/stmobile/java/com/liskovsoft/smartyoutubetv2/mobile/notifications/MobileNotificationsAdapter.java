@@ -208,18 +208,12 @@ public final class MobileNotificationsAdapter extends RecyclerView.Adapter<Mobil
         avatar.setBackgroundResource(R.drawable.avatar_circle_bg);
         avatarWrap.addView(avatar);
 
-        TextView badge = new TextView(ctx);
-        int bSize = Math.round(18 * d);
+        ImageView badge = new ImageView(ctx);
+        int bSize = Math.round(20 * d);
         FrameLayout.LayoutParams bLp = new FrameLayout.LayoutParams(bSize, bSize);
         bLp.gravity = Gravity.BOTTOM | Gravity.END;
         badge.setLayoutParams(bLp);
-        badge.setGravity(Gravity.CENTER);
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9);
-        GradientDrawable badgeBg = new GradientDrawable();
-        badgeBg.setShape(GradientDrawable.OVAL);
-        badgeBg.setColor(0xFF0F172A);
-        badgeBg.setStroke(Math.round(1.5f * d), 0xFF38BDF8);
-        badge.setBackground(badgeBg);
+        badge.setScaleType(ImageView.ScaleType.FIT_CENTER);
         avatarWrap.addView(badge);
         row.addView(avatarWrap);
 
@@ -274,18 +268,15 @@ public final class MobileNotificationsAdapter extends RecyclerView.Adapter<Mobil
 
         String tag;
         if (item.isCommentOrReply()) {
-            h.badge.setText(item.isHeartOrMention() ? "♥" : "💬");
+            h.badge.setImageResource(item.isHeartOrMention()
+                    ? R.drawable.tt_asset_notif_heart : R.drawable.tt_asset_notif_reply);
             tag = ctx.getString(R.string.mobile_notif_type_comment);
         } else if (item.isLive()) {
-            h.badge.setText("●");
-            h.badge.setTextColor(0xFFFF3B30);
+            h.badge.setImageResource(R.drawable.tt_asset_notif_live);
             tag = ctx.getString(R.string.mobile_notif_type_live);
         } else {
-            h.badge.setText("🔔");
+            h.badge.setImageResource(R.drawable.tt_asset_notif_upload);
             tag = ctx.getString(R.string.mobile_notif_type_upload);
-        }
-        if (!item.isLive()) {
-            h.badge.setTextColor(0xFF38BDF8);
         }
 
         if (!TextUtils.isEmpty(item.sentTime)) {
@@ -347,12 +338,12 @@ public final class MobileNotificationsAdapter extends RecyclerView.Adapter<Mobil
     static final class Holder extends RecyclerView.ViewHolder {
         final View unreadDot;
         final ImageView avatar;
-        final TextView badge;
+        final ImageView badge;
         final TextView message;
         final TextView meta;
         final ImageView thumb;
 
-        Holder(View root, View unreadDot, ImageView avatar, TextView badge,
+        Holder(View root, View unreadDot, ImageView avatar, ImageView badge,
                TextView message, TextView meta, ImageView thumb) {
             super(root);
             this.unreadDot = unreadDot;

@@ -80,7 +80,9 @@ import com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs.MobilePlaylistManager;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.main.AppResumeRecoveryPolicy;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.main.MobileApplication;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.MobilePlaybackFragment;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileAssetCatalog;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDataSaverPrefs;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDecorPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileIncognitoPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileInlinePreviewPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileNotificationPrefs;
@@ -108,9 +110,12 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
     private RecyclerView mContentList;
     private ProgressBar mProgressBar;
     private TextView mEmptyMessage;
+    private ImageView mEmptyIllustration;
     private View mEmptyContainer;
     private Button mEmptyButton;
     private TextView mToolbarTitle;
+    private ImageView mToolbarMotif;
+    private View mToolbarAccentLine;
     private ImageView mAccountView;
     private View mNotificationsBadge;
     private TextView mIncognitoBanner;
@@ -201,11 +206,24 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         mSwipeRefresh = view.findViewById(R.id.swipe_refresh);
         mProgressBar = view.findViewById(R.id.progress_bar);
         mEmptyMessage = view.findViewById(R.id.empty_message);
+        mEmptyIllustration = view.findViewById(R.id.empty_illustration);
         mEmptyContainer = view.findViewById(R.id.empty_container);
         mEmptyButton = view.findViewById(R.id.empty_button);
         mToolbarTitle = view.findViewById(R.id.toolbar_title);
+        mToolbarMotif = view.findViewById(R.id.toolbar_motif);
+        mToolbarAccentLine = view.findViewById(R.id.toolbar_accent_line);
         mSectionStrip = view.findViewById(R.id.kakashi_section_strip);
         mSectionPillsContainer = view.findViewById(R.id.section_pills_container);
+
+        if (mToolbarMotif != null) {
+            mToolbarMotif.setOnClickListener(v -> {
+                Activity act = getActivity();
+                if (act != null && !act.isFinishing()) {
+                    KakashiMotion.hapticTick(v);
+                    MobileAssetGalleryDialog.show(act, this::applyDecorTheme);
+                }
+            });
+        }
 
         // Tap brand logo -> jump smoothly to top / Home
         View brandBtn = view.findViewById(R.id.btn_brand);
@@ -287,15 +305,22 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         }
 
         mPlaylistsToolbar = view.findViewById(R.id.playlists_toolbar);
-        View watchLaterBtn = view.findViewById(R.id.btn_playlists_watch_later);
+        int chipIconPad = Math.round(6f * getResources().getDisplayMetrics().density);
+        TextView watchLaterBtn = view.findViewById(R.id.btn_playlists_watch_later);
         if (watchLaterBtn != null) {
+            watchLaterBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                    R.drawable.tt_asset_cat_watch_later, 0, 0, 0);
+            watchLaterBtn.setCompoundDrawablePadding(chipIconPad);
             watchLaterBtn.setOnClickListener(v -> {
                 KakashiMotion.hapticTick(v);
                 openSpecialPlaylist("VLWL", "WL", R.string.mobile_watch_later_title);
             });
         }
-        View likedBtn = view.findViewById(R.id.btn_playlists_liked);
+        TextView likedBtn = view.findViewById(R.id.btn_playlists_liked);
         if (likedBtn != null) {
+            likedBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                    R.drawable.tt_asset_cat_liked, 0, 0, 0);
+            likedBtn.setCompoundDrawablePadding(chipIconPad);
             likedBtn.setOnClickListener(v -> {
                 KakashiMotion.hapticTick(v);
                 openSpecialPlaylist("VLLL", "LL", R.string.mobile_liked_videos_title);
@@ -314,8 +339,11 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
                 offlineShortcutBtn.setVisibility(View.GONE);
             }
         }
-        View managePlaylistsBtn = view.findViewById(R.id.btn_playlists_manage);
+        TextView managePlaylistsBtn = view.findViewById(R.id.btn_playlists_manage);
         if (managePlaylistsBtn != null) {
+            managePlaylistsBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                    R.drawable.tt_asset_cat_playlists, 0, 0, 0);
+            managePlaylistsBtn.setCompoundDrawablePadding(chipIconPad);
             managePlaylistsBtn.setOnClickListener(v -> {
                 if (getContext() == null) return;
                 KakashiMotion.hapticTick(v);
@@ -359,6 +387,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         mContentList.setItemViewCacheSize(3);
 
         setupKakashiBottomNav(view);
+        applyDecorTheme();
 
         mSwipeRefresh.setColorSchemeResources(R.color.brand_accent);
         mSwipeRefresh.setProgressBackgroundColorSchemeResource(R.color.mobile_surface);
@@ -435,6 +464,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         maybeRefreshUnseenBellBadge();
         updateIncognitoBanner();
         updateHistoryPauseButton();
+        applyDecorTheme();
         final long resumeEpoch = MobileApplication.getResumeEpoch();
         final boolean returningFromBackground = resumeEpoch != mHandledResumeEpoch;
         final long bgMs = returningFromBackground ? MobileApplication.getLastBackgroundDurationMs() : 0L;
@@ -565,9 +595,12 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         mSwipeRefresh = null;
         mProgressBar = null;
         mEmptyMessage = null;
+        mEmptyIllustration = null;
         mEmptyContainer = null;
         mEmptyButton = null;
         mToolbarTitle = null;
+        mToolbarMotif = null;
+        mToolbarAccentLine = null;
         mAccountView = null;
         mNotificationsBadge = null;
         mIncognitoBanner = null;
@@ -657,9 +690,11 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
             return;
         }
         Account current = MediaServiceManager.instance().getSelectedAccount();
+        float density = getResources().getDisplayMetrics().density;
         if (current != null && current.getAvatarImageUrl() != null) {
+            mAccountView.setPadding(0, 0, 0, 0);
             ImageViewCompat.setImageTintList(mAccountView, null);
-            int avatarPx = Math.round(32f * getResources().getDisplayMetrics().density);
+            int avatarPx = Math.round(36f * density);
             Glide.with(this)
                     .load(current.getAvatarImageUrl())
                     .override(avatarPx, avatarPx)
@@ -668,6 +703,8 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
                     .circleCrop()
                     .into(mAccountView);
         } else {
+            int pad = Math.round(5f * density);
+            mAccountView.setPadding(pad, pad, pad, pad);
             Glide.with(this).clear(mAccountView);
             ImageViewCompat.setImageTintList(mAccountView, ColorStateList.valueOf(
                     ContextCompat.getColor(mAccountView.getContext(), R.color.mobile_text_primary)));
@@ -1006,6 +1043,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         boolean hideShorts = isHideShorts();
 
         int shown = 0;
+        int iconPad = Math.round(6 * density);
         boolean signedIn = MediaServiceManager.instance().getSelectedAccount() != null;
         if (signedIn) {
             // Pin 1-tap "Watch Later" right at slot #0 so saved videos are always immediately visible.
@@ -1013,6 +1051,10 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
                 KakashiMotion.hapticTick(v);
                 openSpecialPlaylist("VLWL", "WL", R.string.mobile_watch_later_title);
             });
+            wlPill.setBackgroundResource(R.drawable.tt_asset_deco_chip_watch_later);
+            wlPill.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                    R.drawable.tt_asset_cat_watch_later, 0, 0, 0);
+            wlPill.setCompoundDrawablePadding(iconPad);
             mSectionPillsContainer.addView(wlPill, wlPill.getLayoutParams());
             shown++;
         }
@@ -1054,6 +1096,11 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
                     }
                 }
             });
+            int catIcon = MobileAssetCatalog.categoryIconForSection(id);
+            if (catIcon != 0) {
+                pill.setCompoundDrawablesRelativeWithIntrinsicBounds(catIcon, 0, 0, 0);
+                pill.setCompoundDrawablePadding(iconPad);
+            }
             mSectionPillsContainer.addView(pill, pill.getLayoutParams());
             mPillViews.add(pill);
             mPillSectionIds.add(id);
@@ -1220,11 +1267,38 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         return BrowseBottomNavPolicy.isTabSelected(tabIdx, sectionId, isHideShorts());
     }
 
+    /** Applies the user's chosen Kakashi Color Accent Pack and Header Emblem Motif live. */
+    private void applyDecorTheme() {
+        Context ctx = getContext();
+        if (ctx == null) return;
+        MobileDecorPrefs.AccentPack pack = MobileDecorPrefs.getAccentPack(ctx);
+        MobileDecorPrefs.HeaderMotif motif = MobileDecorPrefs.getHeaderMotif(ctx);
+        if (mToolbarAccentLine != null) {
+            mToolbarAccentLine.setBackgroundResource(pack.bannerResId);
+        }
+        if (mNavSlidePill != null) {
+            mNavSlidePill.setBackgroundResource(pack.pillResId);
+        }
+        if (mSwipeRefresh != null) {
+            mSwipeRefresh.setColorSchemeColors(pack.accentColor);
+        }
+        if (mToolbarMotif != null) {
+            if (motif.drawableResId != 0) {
+                mToolbarMotif.setImageResource(motif.drawableResId);
+                mToolbarMotif.setVisibility(View.VISIBLE);
+            } else {
+                mToolbarMotif.setVisibility(View.GONE);
+            }
+        }
+        updateBottomNavSelection(mCurrentSectionId);
+    }
+
     private void updateBottomNavSelection(int sectionId) {
         if (mNavPills == null || getContext() == null) {
             return;
         }
-        int activeColor = ContextCompat.getColor(getContext(), R.color.brand_accent);
+        MobileDecorPrefs.AccentPack pack = MobileDecorPrefs.getAccentPack(getContext());
+        int activeColor = pack.accentColor;
         int idleColor = ContextCompat.getColor(getContext(), R.color.mobile_text_secondary);
         int selectedTabIdx = -1;
         for (int i = 0; i < BOTTOM_NAV_TAB_COUNT; i++) {
@@ -1234,7 +1308,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
             }
             if (mNavPills[i] != null) {
                 mNavPills[i].setBackgroundResource(
-                        mNavSlidePill == null && selected ? R.drawable.bg_kakashi_nav_pill : 0);
+                        mNavSlidePill == null && selected ? pack.pillResId : 0);
             }
             if (mNavIcons[i] != null) {
                 ImageViewCompat.setImageTintList(mNavIcons[i],
@@ -1394,7 +1468,8 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         hideEmptyMessage();
         mShelfAdapter = null;
         mGridAdapter = null;
-        mSettingsAdapter = new SettingsItemAdapter(MobileSettingsRows.build(getActivity(), group.getItems()));
+        MobileSettingsRows.BuiltSettings built = MobileSettingsRows.buildStructured(getActivity(), group.getItems());
+        mSettingsAdapter = new SettingsItemAdapter(built.items, built.subtitles, built.badges);
         mContentList.setAdapter(null);
         mContentList.setRecycledViewPool(mSettingsPool);
         mContentList.setLayoutManager(new LinearLayoutManager(getContext()));
@@ -1442,8 +1517,11 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         }
         if (data instanceof CategoryEmptyError && Utils.isOffline(getContext())) {
             mEmptyMessage.setText(R.string.mobile_net_offline);
+            setEmptyIllustration(R.drawable.tt_asset_illus_offline_network);
         } else {
             mEmptyMessage.setText(data != null ? data.getMessage() : "");
+            setEmptyIllustration(data instanceof SignInError
+                    ? R.drawable.tt_asset_illus_signin_welcome : R.drawable.tt_asset_illus_empty_search);
         }
         if (data != null && data.getActionText() != null) {
             mEmptyButton.setText(data.getActionText());
@@ -1504,24 +1582,38 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
             mEmptyMessage.setText(signedIn
                     ? R.string.mobile_empty_notifications_none
                     : R.string.mobile_empty_notifications_guest);
+            setEmptyIllustration(R.drawable.tt_asset_illus_empty_notifications);
             configureEmptySignInButton(!signedIn);
             mEmptyContainer.setVisibility(View.VISIBLE);
         } else if (mCurrentSectionId == MediaGroup.TYPE_HISTORY) {
             mEmptyMessage.setText(signedIn
                     ? R.string.mobile_empty_history_none
                     : R.string.mobile_empty_history_guest);
+            setEmptyIllustration(R.drawable.tt_asset_illus_empty_history);
             configureEmptySignInButton(!signedIn);
             mEmptyContainer.setVisibility(View.VISIBLE);
         } else if (mCurrentSectionId == MediaGroup.TYPE_USER_PLAYLISTS) {
             mEmptyMessage.setText(signedIn
                     ? R.string.mobile_no_playlists
                     : R.string.mobile_empty_playlists_guest);
+            setEmptyIllustration(R.drawable.tt_asset_illus_empty_playlists);
             configureEmptySignInButton(!signedIn);
             mEmptyContainer.setVisibility(View.VISIBLE);
         } else if (mCurrentSectionId == MediaGroup.TYPE_SUBSCRIPTIONS && !signedIn) {
             mEmptyMessage.setText(R.string.mobile_empty_subscriptions_guest);
+            setEmptyIllustration(R.drawable.tt_asset_illus_empty_subscriptions);
             configureEmptySignInButton(true);
             mEmptyContainer.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void setEmptyIllustration(int drawableResId) {
+        if (mEmptyIllustration == null) return;
+        if (drawableResId > 0) {
+            mEmptyIllustration.setImageResource(drawableResId);
+            mEmptyIllustration.setVisibility(View.VISIBLE);
+        } else {
+            mEmptyIllustration.setVisibility(View.GONE);
         }
     }
 
@@ -1749,6 +1841,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
             hideEmptyMessage();
         } else if (mNotificationsAdapter.getTotalItemCount() > 0) {
             mEmptyMessage.setText(R.string.mobile_notif_filter_empty);
+            setEmptyIllustration(R.drawable.tt_asset_illus_empty_notifications);
             mEmptyButton.setVisibility(View.GONE);
             mEmptyContainer.setVisibility(View.VISIBLE);
         } else {
@@ -2131,6 +2224,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         TextView pill = new TextView(getContext());
         pill.setText(title);
         pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        pill.setGravity(android.view.Gravity.CENTER_VERTICAL);
         pill.setBackgroundResource(R.drawable.bg_sort_chip);
         pill.setPadding(padH, padV, padH, padV);
         pill.setSingleLine(true);

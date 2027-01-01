@@ -182,4 +182,10 @@
     <string name="mobile_nav_library">Thư viện</string>
     <string name="mobile_search_hint">Tìm kiếm video</string>
     <string name="mobile_account_hint">Chuyển tài khoản</string>
+
+    <!-- Trang trí & Bộ 100 Asset Kakashi -->
+    <string name="mobile_decor_title">Trang trí &amp; Bộ 100 Asset</string>
+    <string name="mobile_decor_accent_label">Chủ đề màu sắc</string>
+    <string name="mobile_decor_motif_label">Biểu tượng trang trí đầu trang</string>
+    <string name="mobile_decor_gallery_label">Toàn bộ %1$d asset vector đã tối ưu</string>
 </resources>

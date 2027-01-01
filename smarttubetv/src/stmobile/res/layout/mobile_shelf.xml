@@ -15,12 +15,13 @@
         android:paddingEnd="14dp"
         android:paddingBottom="8dp">
 
-        <!-- Chidori vertical tactical accent bar -->
+        <!-- Colorful Kakashi gradient vertical accent bar (cycled per shelf) -->
         <View
-            android:layout_width="3dp"
-            android:layout_height="16dp"
+            android:id="@+id/shelf_accent_bar"
+            android:layout_width="4dp"
+            android:layout_height="18dp"
             android:layout_marginEnd="8dp"
-            android:background="@color/brand_accent" />
+            android:background="@drawable/tt_asset_deco_shelf_bar_cyan" />
 
         <TextView
             android:id="@+id/shelf_title"
