@@ -477,4 +477,20 @@
     <string name="mobile_decor_motif_label">Header emblem motif</string>
     <string name="mobile_decor_gallery_label">All %1$d optimized vector assets</string>
 
+    <!-- In-place video card 3-dot BottomSheet & channel logo tap -->
+    <string name="mobile_opening_channel">Opening channel…</string>
+    <string name="mobile_saved_watch_later">Saved to Watch Later</string>
+    <string name="mobile_playlist_video_added">Saved to \"%1$s\"</string>
+    <string name="mobile_playlist_video_removed">Removed from \"%1$s\"</string>
+    <string name="mobile_action_open_channel_named">Go to channel · %1$s</string>
+    <string name="mobile_action_save_watch_later">Save to Watch Later</string>
+    <string name="mobile_action_save_playlist">Save to playlist</string>
+    <string name="mobile_action_play_next">Play next</string>
+    <string name="mobile_action_play_next_toast">Will play next</string>
+    <string name="mobile_action_add_queue">Add to queue</string>
+    <string name="mobile_action_added_queue_toast">Added to queue</string>
+    <string name="mobile_action_not_interested">Not interested</string>
+    <string name="mobile_action_hidden_toast">Video hidden</string>
+    <string name="mobile_action_more_options">More options…</string>
+
 </resources>

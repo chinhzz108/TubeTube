@@ -89,4 +89,15 @@
             android:ellipsize="end"
             android:visibility="gone" />
     </LinearLayout>
+
+    <ImageView
+        android:id="@+id/row_more"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
+        android:layout_marginStart="2dp"
+        android:padding="7dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_card_more"
+        android:background="@drawable/bg_borderless_feedback"
+        android:contentDescription="@string/mobile_card_more" />
 </LinearLayout>

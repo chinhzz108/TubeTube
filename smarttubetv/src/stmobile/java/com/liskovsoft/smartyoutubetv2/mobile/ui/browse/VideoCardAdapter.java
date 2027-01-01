@@ -12,6 +12,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -23,6 +24,7 @@ import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.bumptech.glide.request.RequestOptions;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.ChannelPresenter;
+import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiMotion;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileCardAvatarPrefs;
 import com.liskovsoft.smartyoutubetv2.tv.R;
@@ -462,18 +464,13 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
             });
         }
         if (holder.avatar != null) {
+            holder.avatar.setOnTouchListener(capturePressed);
             holder.avatar.setOnClickListener(v -> {
-                String key = holder.avatarChannelId;
-                if (key == null) return;
-                Context ctx = v.getContext();
-                String id = ChannelAvatarLoader.instance().channelIdFor(ctx, key);
-                if (id != null) {
-                    ChannelPresenter presenter = ChannelPresenter.instance(ctx);
-                    // Clear any previous ChannelPresenter.mChannel so openChannel(String) never
-                    // reads a stale channelId / title from an earlier Channel A visit.
-                    presenter.setChannel(null);
-                    presenter.openChannel(id);
-                }
+                Video current = currentVideoFor(holder);
+                holder.pressedVideo = null;
+                if (current == null) return;
+                KakashiMotion.hapticTick(v);
+                openChannelFromCard(v.getContext(), current, holder.avatarChannelId);
             });
         }
         return holder;
@@ -597,9 +594,46 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
     }
 
     /**
+     * Opens the channel page for a video card when tapping its channel logo or the "Open channel"
+     * sheet action. Uses an immediate channel ID whenever available (video payload or avatar cache)
+     * and falls back to {@link ChannelPresenter#openChannel(Video)} so cards without a pre-filled
+     * {@code channelId} still resolve and open reliably instead of ignoring taps.
+     */
+    public static boolean openChannelFromCard(@NonNull Context ctx,
+                                              @NonNull Video video,
+                                              @Nullable String avatarKey) {
+        if (!CardChannelNavigationPolicy.canOpenChannel(
+                video.videoId, video.channelId, video.belongsToChannelUploads(), video.isPlaylistAsChannel())) {
+            return false;
+        }
+        String cachedId = avatarKey != null
+                ? ChannelAvatarLoader.instance().channelIdFor(ctx, avatarKey) : null;
+        String immediateId = CardChannelNavigationPolicy.resolveImmediateChannelId(video.channelId, cachedId);
+        ChannelPresenter presenter = ChannelPresenter.instance(ctx);
+        if (immediateId != null) {
+            // Clear any previous ChannelPresenter.mChannel so openChannel(String) never reads a
+            // stale channelId / title from an earlier Channel A visit.
+            presenter.setChannel(null);
+            presenter.openChannel(immediateId);
+            return true;
+        }
+        if (video.isPlaylistAsChannel()) {
+            MediaServiceManager.chooseChannelPresenter(ctx, video);
+            return true;
+        }
+        if (ChannelPresenter.canOpenChannel(video)) {
+            Toast.makeText(ctx.getApplicationContext(), R.string.mobile_opening_channel, Toast.LENGTH_SHORT).show();
+            presenter.openChannel(video);
+            return true;
+        }
+        return false;
+    }
+
+    /**
      * Channel avatar beside the title on standard cards. The avatar is not in the feed payload, so
-     * {@link ChannelAvatarLoader} resolves it per channel; until then (or on failure / when the
-     * setting is off) the slot stays GONE and the card looks as before. Tapping it opens the channel.
+     * {@link ChannelAvatarLoader} resolves it per channel; even while showing the placeholder circle
+     * (or when uncached avatar fetches are skipped on 4G/5G Data Saver), tapping the avatar opens
+     * the channel reliably via {@link #openChannelFromCard}.
      */
     private void bindAvatar(ViewHolder holder, Video video, @Nullable String precomputedAuthor) {
         if (holder.avatar == null) {
@@ -611,46 +645,57 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
             loader.cancel(holder.avatarChannelId, holder.avatarCallback);
             holder.avatarCallback = null;
         }
-        holder.avatar.setClickable(false);
         Context context = holder.itemView.getContext();
         String channelId = ChannelAvatarLoader.keyOf(video, precomputedAuthor);
         holder.avatarChannelId = channelId;
-        if (holder.style != STYLE_VIDEO || channelId == null || video.videoId == null
+        boolean canOpen = CardChannelNavigationPolicy.canOpenChannel(
+                video.videoId, video.channelId, video.belongsToChannelUploads(), video.isPlaylistAsChannel());
+        if (holder.style != STYLE_VIDEO || video.videoId == null
+                || (channelId == null && !canOpen)
                 || !MobileCardAvatarPrefs.isEnabled(context)) {
             // No avatar possible (playlist/chart/channel tiles without a video id, Shorts/playlist
             // styles, setting off): collapse the slot so the text starts at the card edge.
+            holder.avatar.setClickable(false);
+            holder.avatar.setFocusable(false);
             holder.avatar.setImageDrawable(null);
             holder.avatar.setVisibility(View.GONE);
             return;
         }
-        String cached = loader.peek(context, channelId);
+        holder.avatar.setClickable(canOpen);
+        holder.avatar.setFocusable(canOpen);
+        String cached = channelId != null ? loader.peek(context, channelId) : null;
         if (cached != null) {
-            showAvatar(holder, cached);
+            showAvatar(holder, cached, canOpen);
             return;
         }
-        // Placeholder circle keeps the text from reflowing when the avatar arrives.
+        // Placeholder circle keeps the text from reflowing when the avatar arrives — and stays
+        // immediately tappable to open the channel even before the avatar image resolves.
         if (isContextAlive(context)) {
             Glide.with(context).clear(holder.avatar);
         }
         holder.avatar.setImageResource(R.drawable.mobile_avatar_placeholder);
         holder.avatar.setVisibility(View.VISIBLE);
+        if (channelId == null) {
+            return;
+        }
         holder.avatarCallback = (id, url) -> {
             mActiveCallbacks.remove(holder.avatarCallback);
             if (id.equals(holder.avatarChannelId) && isContextAlive(holder.itemView.getContext())) {
-                showAvatar(holder, url);
+                showAvatar(holder, url, canOpen);
             }
         };
         mActiveCallbacks.add(holder.avatarCallback);
         loader.request(context, video, holder.avatarCallback);
     }
 
-    private void showAvatar(ViewHolder holder, String url) {
+    private void showAvatar(ViewHolder holder, String url, boolean canOpen) {
         Context context = holder.itemView.getContext();
         if (!isContextAlive(context)) {
             return;
         }
         holder.avatar.setVisibility(View.VISIBLE);
-        holder.avatar.setClickable(true);
+        holder.avatar.setClickable(canOpen);
+        holder.avatar.setFocusable(canOpen);
         Glide.with(context).load(url).apply(avatarOptions(context)).into(holder.avatar);
     }
 

@@ -77,6 +77,7 @@ import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineSupport;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiMotion;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.SwipeInterceptLinearLayout;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs.MobilePlaylistManager;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs.MobileVideoActionsSheet;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.main.AppResumeRecoveryPolicy;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.main.MobileApplication;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.MobilePlaybackFragment;
@@ -2203,21 +2204,33 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
     };
 
     private final VideoCardAdapter.OnVideoAction mVideoLongClick = video -> {
-        if (video == null || getContext() == null) {
+        Activity act = getActivity();
+        if (video == null || act == null) {
             return;
         }
-        if (mCurrentSectionId == MediaGroup.TYPE_HISTORY) {
-            showHistoryItemActions(video);
-            return;
+        MobileVideoActionsSheet.Options opts = new MobileVideoActionsSheet.Options();
+        opts.isHistory = mCurrentSectionId == MediaGroup.TYPE_HISTORY;
+        if (opts.isHistory) {
+            opts.onRemoveFromHistory = () -> removeSingleHistoryItem(video);
         }
         if (VideoCardAdapter.styleOf(video) == VideoCardAdapter.STYLE_PLAYLIST
                 && OfflineSupport.isSupported()) {
-            showPlaylistCardActions(video);
-            return;
+            opts.onDownloadPlaylist = () -> downloadPlaylistCard(act, video);
         }
-        if (mPresenter != null) {
-            mPresenter.onVideoItemLongClicked(video);
-        }
+        opts.onRemoved = () -> {
+            List<Video> one = java.util.Collections.singletonList(video);
+            if (mGridAdapter != null) mGridAdapter.remove(one);
+            if (mShelfAdapter != null) mShelfAdapter.removeVideos(one);
+            if (mCurrentSectionId != -1) {
+                mMemoryCache.invalidate(accountTag(), mCurrentSectionId);
+            }
+        };
+        opts.onFallbackMore = () -> {
+            if (mPresenter != null) {
+                mPresenter.onVideoItemLongClicked(video);
+            }
+        };
+        MobileVideoActionsSheet.show(act, video, opts);
     };
 
     private TextView createQuickPill(CharSequence title, int padH, int padV, int gap, View.OnClickListener click) {

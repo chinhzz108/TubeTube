@@ -37,6 +37,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.search.vineyard.Tag;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.views.SearchView;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardAdapter;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs.MobileVideoActionsSheet;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileIncognitoPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileShortsPrefs;
 import com.liskovsoft.smartyoutubetv2.tv.R;
@@ -481,9 +482,23 @@ public class MobileSearchFragment extends Fragment implements SearchView {
     };
 
     private final VideoCardAdapter.OnVideoAction mVideoLongClick = video -> {
-        if (mPresenter != null) {
-            mPresenter.onVideoItemLongClicked(video);
+        Activity act = getActivity();
+        if (video == null || act == null) {
+            return;
         }
+        MobileVideoActionsSheet.Options opts = new MobileVideoActionsSheet.Options();
+        opts.onRemoved = () -> {
+            for (List<Video> videos : mGroups.values()) {
+                videos.remove(video);
+            }
+            rebuildResults();
+        };
+        opts.onFallbackMore = () -> {
+            if (mPresenter != null) {
+                mPresenter.onVideoItemLongClicked(video);
+            }
+        };
+        MobileVideoActionsSheet.show(act, video, opts);
     };
 
     private final RecyclerView.OnScrollListener mScrollListener = new RecyclerView.OnScrollListener() {

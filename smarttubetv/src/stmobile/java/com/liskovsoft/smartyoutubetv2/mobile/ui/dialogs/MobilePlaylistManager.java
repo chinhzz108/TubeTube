@@ -18,6 +18,7 @@ import com.liskovsoft.mediaserviceinterfaces.MediaItemService;
 import com.liskovsoft.mediaserviceinterfaces.data.PlaylistInfo;
 import com.liskovsoft.sharedutils.rx.RxHelper;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.SignInPresenter;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineDialogs;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
@@ -46,6 +47,90 @@ public final class MobilePlaylistManager {
             c = ((ContextWrapper) c).getBaseContext();
         }
         return c != null;
+    }
+
+    /** Saves a video straight into Watch Later ("WL") in place with immediate feedback. */
+    public static void addToWatchLater(@NonNull Context context, @NonNull Video video) {
+        if (TextUtils.isEmpty(video.videoId)) return;
+        final Context appCtx = context.getApplicationContext();
+        if (!YouTubeSignInService.instance().isSigned()) {
+            Toast.makeText(appCtx, R.string.mobile_playlist_signin_required, Toast.LENGTH_SHORT).show();
+            SignInPresenter.instance(context).start();
+            return;
+        }
+        MediaItemService svc = YouTubeServiceManager.instance().getMediaItemService();
+        if (svc == null) return;
+        RxHelper.execute(
+                svc.addToPlaylistObserve("WL", video.videoId),
+                err -> Toast.makeText(appCtx, R.string.mobile_playlist_action_failed, Toast.LENGTH_SHORT).show(),
+                () -> Toast.makeText(appCtx, R.string.mobile_saved_watch_later, Toast.LENGTH_SHORT).show());
+    }
+
+    /**
+     * Opens an in-place multi-choice playlist picker directly over the current screen (never
+     * launches a separate full-screen dialog Activity) so users can add/remove a video across
+     * playlists or create a new one without losing their feed scroll position.
+     */
+    public static void showAddVideoToPlaylistDialog(@NonNull Context context, @NonNull Video video) {
+        if (!isContextAlive(context) || TextUtils.isEmpty(video.videoId)) return;
+        final Context appCtx = context.getApplicationContext();
+        final java.lang.ref.WeakReference<Context> ctxRef = new java.lang.ref.WeakReference<>(context);
+        if (!YouTubeSignInService.instance().isSigned()) {
+            Toast.makeText(appCtx, R.string.mobile_playlist_signin_required, Toast.LENGTH_SHORT).show();
+            SignInPresenter.instance(context).start();
+            return;
+        }
+        MediaItemService svc = YouTubeServiceManager.instance().getMediaItemService();
+        if (svc == null) return;
+        final String videoId = video.videoId;
+        RxHelper.execute(
+                svc.getPlaylistsInfoObserve(videoId),
+                infos -> {
+                    Context uiCtx = ctxRef.get();
+                    if (!isContextAlive(uiCtx)) return;
+                    List<PlaylistInfo> list = new ArrayList<>();
+                    if (infos != null) {
+                        for (PlaylistInfo info : infos) {
+                            if (info != null && !TextUtils.isEmpty(info.getPlaylistId())) {
+                                list.add(info);
+                            }
+                        }
+                    }
+                    if (list.isEmpty()) {
+                        promptCreatePlaylist(uiCtx, videoId, null);
+                        return;
+                    }
+                    CharSequence[] names = new CharSequence[list.size()];
+                    boolean[] checked = new boolean[list.size()];
+                    for (int i = 0; i < list.size(); i++) {
+                        PlaylistInfo p = list.get(i);
+                        names[i] = !TextUtils.isEmpty(p.getTitle()) ? p.getTitle() : p.getPlaylistId();
+                        checked[i] = p.isSelected();
+                    }
+                    OfflineDialogs.builder(uiCtx)
+                            .setTitle(R.string.mobile_action_save_playlist)
+                            .setMultiChoiceItems(names, checked, (dialog, which, isChecked) -> {
+                                if (which < 0 || which >= list.size()) return;
+                                PlaylistInfo target = list.get(which);
+                                String pid = target.getPlaylistId();
+                                String pName = String.valueOf(names[which]);
+                                RxHelper.execute(
+                                        isChecked
+                                                ? svc.addToPlaylistObserve(pid, videoId)
+                                                : svc.removeFromPlaylistObserve(pid, videoId),
+                                        err -> Toast.makeText(appCtx, R.string.mobile_playlist_action_failed, Toast.LENGTH_SHORT).show(),
+                                        () -> Toast.makeText(appCtx,
+                                                appCtx.getString(isChecked
+                                                        ? R.string.mobile_playlist_video_added
+                                                        : R.string.mobile_playlist_video_removed, pName),
+                                                Toast.LENGTH_SHORT).show());
+                            })
+                            .setNeutralButton(R.string.mobile_playlist_create,
+                                    (d, w) -> promptCreatePlaylist(uiCtx, videoId, null))
+                            .setPositiveButton(android.R.string.ok, null)
+                            .show();
+                },
+                err -> Toast.makeText(appCtx, R.string.mobile_playlist_action_failed, Toast.LENGTH_SHORT).show());
     }
 
     public static void promptCreatePlaylist(@NonNull Context context,

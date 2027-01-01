@@ -21,6 +21,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.ChannelUploadsPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.views.ChannelUploadsView;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardAdapter;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs.MobileVideoActionsSheet;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.main.AppResumeRecoveryPolicy;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.miniplayer.MiniPlayerTasks;
 import com.liskovsoft.smartyoutubetv2.tv.R;
@@ -254,9 +255,22 @@ public class MobileChannelUploadsFragment extends Fragment implements ChannelUpl
     };
 
     private final VideoCardAdapter.OnVideoAction mVideoLongClick = video -> {
-        if (mPresenter != null) {
-            mPresenter.onVideoItemLongClicked(video);
+        android.app.Activity act = getActivity();
+        if (video == null || act == null) {
+            return;
         }
+        MobileVideoActionsSheet.Options opts = new MobileVideoActionsSheet.Options();
+        opts.onRemoved = () -> {
+            if (mAdapter != null) {
+                mAdapter.remove(java.util.Collections.singletonList(video));
+            }
+        };
+        opts.onFallbackMore = () -> {
+            if (mPresenter != null) {
+                mPresenter.onVideoItemLongClicked(video);
+            }
+        };
+        MobileVideoActionsSheet.show(act, video, opts);
     };
 
     private final RecyclerView.OnScrollListener mScrollListener = new RecyclerView.OnScrollListener() {

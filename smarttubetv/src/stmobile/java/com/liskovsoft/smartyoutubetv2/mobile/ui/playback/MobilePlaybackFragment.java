@@ -4438,9 +4438,20 @@ public class MobilePlaybackFragment extends PlaybackFragment {
 
         mUpNextAdapter = new UpNextRowAdapter(
                 video -> PlaybackPresenter.instance(getContext()).onSuggestionItemClicked(video),
-                // Same video menu as the TV suggestions row (PlayerUIController), which also
-                // keeps the playback-queue row in sync on Add to queue / Play next.
-                video -> PlaybackPresenter.instance(getContext()).onSuggestionItemLongClicked(video));
+                video -> {
+                    android.app.Activity act = getActivity();
+                    if (video == null || act == null) return;
+                    com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs.MobileVideoActionsSheet.Options opts =
+                            new com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs.MobileVideoActionsSheet.Options();
+                    opts.onRemoved = () -> {
+                        if (mUpNextAdapter != null) {
+                            mUpNextAdapter.remove(java.util.Collections.singletonList(video));
+                        }
+                    };
+                    opts.onFallbackMore = () ->
+                            PlaybackPresenter.instance(getContext()).onSuggestionItemLongClicked(video);
+                    com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs.MobileVideoActionsSheet.show(act, video, opts);
+                });
         mUpNextList.setLayoutManager(new LinearLayoutManager(getContext()));
         mUpNextList.setAdapter(mUpNextAdapter);
 

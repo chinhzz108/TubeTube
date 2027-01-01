@@ -188,4 +188,22 @@
     <string name="mobile_decor_accent_label">Chủ đề màu sắc</string>
     <string name="mobile_decor_motif_label">Biểu tượng trang trí đầu trang</string>
     <string name="mobile_decor_gallery_label">Toàn bộ %1$d asset vector đã tối ưu</string>
+
+    <!-- BottomSheet 3 chấm & bấm logo mở kênh -->
+    <string name="mobile_opening_channel">Đang mở kênh…</string>
+    <string name="mobile_saved_watch_later">Đã lưu vào Xem sau</string>
+    <string name="mobile_playlist_video_added">Đã thêm vào \"%1$s\"</string>
+    <string name="mobile_playlist_video_removed">Đã xóa khỏi \"%1$s\"</string>
+    <string name="mobile_action_open_channel_named">Mở kênh · %1$s</string>
+    <string name="mobile_action_save_watch_later">Lưu vào Xem sau</string>
+    <string name="mobile_action_save_playlist">Lưu vào danh sách phát</string>
+    <string name="mobile_action_play_next">Phát tiếp theo</string>
+    <string name="mobile_action_play_next_toast">Sẽ phát tiếp theo</string>
+    <string name="mobile_action_add_queue">Thêm vào hàng đợi phát</string>
+    <string name="mobile_action_added_queue_toast">Đã thêm vào hàng đợi</string>
+    <string name="mobile_action_not_interested">Không quan tâm</string>
+    <string name="mobile_action_hidden_toast">Đã ẩn video này</string>
+    <string name="mobile_action_more_options">Tùy chọn khác…</string>
+    <string name="mobile_offline_player_row">Lưu xem offline</string>
+    <string name="mobile_player_share">Chia sẻ</string>
 </resources>

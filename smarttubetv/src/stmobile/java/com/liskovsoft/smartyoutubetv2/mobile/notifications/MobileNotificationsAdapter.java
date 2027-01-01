@@ -23,7 +23,10 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.DecodeFormat;
 import com.bumptech.glide.request.RequestOptions;
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.ChannelPresenter;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiMotion;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardAdapter;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 
 import java.util.ArrayList;
@@ -309,6 +312,23 @@ public final class MobileNotificationsAdapter extends RecyclerView.Adapter<Mobil
             h.thumb.setVisibility(View.GONE);
         }
 
+        h.avatar.setOnClickListener(v -> {
+            int pos = h.getAdapterPosition();
+            if (pos < 0 || pos >= mVisibleItems.size()) return;
+            MobileNotificationsParser.BellItem target = mVisibleItems.get(pos);
+            KakashiMotion.hapticTick(v);
+            if (!TextUtils.isEmpty(target.channelId)) {
+                ChannelPresenter cp = ChannelPresenter.instance(ctx);
+                cp.setChannel(null);
+                cp.openChannel(target.channelId);
+            } else if (!TextUtils.isEmpty(target.videoId)) {
+                Video stub = new Video();
+                stub.videoId = target.videoId;
+                VideoCardAdapter.openChannelFromCard(ctx, stub, null);
+            } else {
+                mClick.onAction(target, pos);
+            }
+        });
         h.itemView.setOnClickListener(v -> {
             int pos = h.getAdapterPosition();
             if (pos >= 0 && pos < mVisibleItems.size()) {

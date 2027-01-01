@@ -50,6 +50,7 @@ import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineDialogs;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineDownloads;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineSupport;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardAdapter;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs.MobileVideoActionsSheet;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.main.AppResumeRecoveryPolicy;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.miniplayer.MiniPlayerTasks;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileShortsPrefs;
@@ -1290,48 +1291,47 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
     };
 
     private final VideoCardAdapter.OnVideoAction mVideoLongClick = video -> {
-        if (video != null && getActivity() != null && OfflineSupport.isSupported()
-                && VideoCardAdapter.styleOf(video) == VideoCardAdapter.STYLE_PLAYLIST) {
-            CharSequence[] items = new CharSequence[] {
-                    getString(R.string.mobile_offline_download_playlist),
-                    getString(R.string.mobile_player_more)
-            };
-            OfflineDialogs.builder(getActivity())
-                    .setTitle(video.getTitle())
-                    .setItems(items, (d, which) -> {
-                        if (which == 0) {
-                            ContentService cs = YouTubeServiceManager.instance().getContentService();
-                            if (cs == null || getActivity() == null) return;
-                            final Context appCtx = getActivity().getApplicationContext();
-                            MessageHelpers.showMessage(appCtx, getString(R.string.mobile_offline_playlist_fetching));
-                            RxHelper.execute(
-                                    cs.getGroupObserve(video.mediaItem != null
-                                            ? video.mediaItem : SimpleMediaItem.from(video)),
-                                    mg -> {
-                                        android.app.Activity act = getActivity();
-                                        if (!isAdded() || mg == null || act == null || act.isFinishing()
-                                                || (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.JELLY_BEAN_MR1
-                                                        && act.isDestroyed())) {
-                                            return;
-                                        }
-                                        VideoGroup vg = VideoGroup.from(mg);
-                                        OfflineDownloads.savePlaylistWithNotice(act,
-                                                vg != null ? vg.getVideos() : null, video.getTitle());
-                                    },
-                                    err -> {
-                                        if (isAdded()) {
-                                            MessageHelpers.showMessage(appCtx, appCtx.getString(R.string.mobile_offline_playlist_empty));
-                                        }
-                                    });
-                        } else if (mPresenter != null) {
-                            mPresenter.onVideoItemLongClicked(video);
-                        }
-                    })
-                    .show();
+        android.app.Activity act = getActivity();
+        if (video == null || act == null) {
             return;
         }
-        if (mPresenter != null) {
-            mPresenter.onVideoItemLongClicked(video);
+        MobileVideoActionsSheet.Options opts = new MobileVideoActionsSheet.Options();
+        String curChannelId = mPresenter != null ? mPresenter.getChannelId() : null;
+        opts.inSameChannel = TextUtils.isEmpty(video.channelId)
+                || TextUtils.equals(video.channelId, curChannelId);
+        if (OfflineSupport.isSupported()
+                && VideoCardAdapter.styleOf(video) == VideoCardAdapter.STYLE_PLAYLIST) {
+            opts.onDownloadPlaylist = () -> {
+                ContentService cs = YouTubeServiceManager.instance().getContentService();
+                if (cs == null || getActivity() == null) return;
+                final Context appCtx = getActivity().getApplicationContext();
+                MessageHelpers.showMessage(appCtx, getString(R.string.mobile_offline_playlist_fetching));
+                RxHelper.execute(
+                        cs.getGroupObserve(video.mediaItem != null
+                                ? video.mediaItem : SimpleMediaItem.from(video)),
+                        mg -> {
+                            android.app.Activity liveAct = getActivity();
+                            if (!isAdded() || mg == null || liveAct == null || liveAct.isFinishing()
+                                    || (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.JELLY_BEAN_MR1
+                                            && liveAct.isDestroyed())) {
+                                return;
+                            }
+                            VideoGroup vg = VideoGroup.from(mg);
+                            OfflineDownloads.savePlaylistWithNotice(liveAct,
+                                    vg != null ? vg.getVideos() : null, video.getTitle());
+                        },
+                        err -> {
+                            if (isAdded()) {
+                                MessageHelpers.showMessage(appCtx, appCtx.getString(R.string.mobile_offline_playlist_empty));
+                            }
+                        });
+            };
         }
+        opts.onFallbackMore = () -> {
+            if (mPresenter != null) {
+                mPresenter.onVideoItemLongClicked(video);
+            }
+        };
+        MobileVideoActionsSheet.show(act, video, opts);
     };
 }

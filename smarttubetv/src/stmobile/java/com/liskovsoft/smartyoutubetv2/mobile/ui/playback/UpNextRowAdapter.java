@@ -254,6 +254,14 @@ public class UpNextRowAdapter extends RecyclerView.Adapter<RecyclerView.ViewHold
             }
             return true;
         });
+        if (holder.more != null) {
+            holder.more.setOnClickListener(v -> {
+                KakashiMotion.hapticTick(v);
+                if (mLongClick != null && holder.boundVideo != null) {
+                    mLongClick.onVideo(holder.boundVideo);
+                }
+            });
+        }
         return holder;
     }
 
@@ -329,6 +337,9 @@ public class UpNextRowAdapter extends RecyclerView.Adapter<RecyclerView.ViewHold
         }
 
         VideoCardAdapter.bindWatchedBar(h.progress, h.duration, video);
+        if (h.more != null) {
+            h.more.setVisibility(mLongClick != null ? View.VISIBLE : View.GONE);
+        }
     }
 
     @Override
@@ -450,6 +461,7 @@ public class UpNextRowAdapter extends RecyclerView.Adapter<RecyclerView.ViewHold
         final TextView title;
         final TextView subtitle;
         final TextView meta;
+        final ImageView more;
         Video boundVideo;
 
         Holder(View v) {
@@ -464,6 +476,7 @@ public class UpNextRowAdapter extends RecyclerView.Adapter<RecyclerView.ViewHold
             title = v.findViewById(R.id.row_title);
             subtitle = v.findViewById(R.id.row_subtitle);
             meta = v.findViewById(R.id.row_meta);
+            more = v.findViewById(R.id.row_more);
         }
     }
 }
