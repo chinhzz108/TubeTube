@@ -11,6 +11,7 @@ import com.liskovsoft.mediaserviceinterfaces.MediaItemService;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata;
 import com.liskovsoft.sharedutils.rx.RxHelper;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.channel.ChannelFastCache;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileCardAvatarPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDataSaverPrefs;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
@@ -60,10 +61,25 @@ public final class ChannelAvatarLoader {
 
     /** Real channel id resolved for a key, or null (stored off-heap in Rust AvatarStore). */
     String channelIdFor(Context context, String key) {
+        if (key == null) return null;
         if (!key.startsWith("a:")) {
             return key;
         }
         return MobileCardAvatarPrefs.getUrl(context, "id_" + key);
+    }
+
+    /** Public helper for fast channel launching without instantiating a card adapter. */
+    @Nullable
+    public static String lookupChannelId(@Nullable Context context, @Nullable String key) {
+        if (context == null || key == null) return null;
+        return INSTANCE.channelIdFor(context, key);
+    }
+
+    /** Public helper to read any already-cached channel avatar URL at T=0ms. */
+    @Nullable
+    public static String peekUrl(@Nullable Context context, @Nullable String key) {
+        if (context == null || key == null) return null;
+        return INSTANCE.peek(context, key);
     }
 
     private static final int MAX_CONCURRENT = 2;
@@ -218,8 +234,11 @@ public final class ChannelAvatarLoader {
                                     video.playlistIndex, video.playlistParams),
                     (MediaItemMetadata metadata) -> {
                         if (holder[0] != null) mActions.remove(holder[0]);
-                        if (metadata != null && metadata.getChannelId() != null && channelId.startsWith("a:")) {
-                            MobileCardAvatarPrefs.putUrl(context, "id_" + channelId, metadata.getChannelId());
+                        if (metadata != null) {
+                            ChannelFastCache.rememberMetadata(context, video.videoId, metadata);
+                            if (metadata.getChannelId() != null && channelId.startsWith("a:")) {
+                                MobileCardAvatarPrefs.putUrl(context, "id_" + channelId, metadata.getChannelId());
+                            }
                         }
                         finish(context, channelId, metadata != null ? metadata.getAuthorImageUrl() : null);
                     },

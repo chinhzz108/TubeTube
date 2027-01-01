@@ -1789,6 +1789,8 @@ public class MobilePlaybackFragment extends PlaybackFragment {
                             || (VERSION.SDK_INT >= 17 && host.isDestroyed())
                             || !TextUtils.equals(fetchId, mAvatarVideoId)) return;
                     if (metadata != null) {
+                        com.liskovsoft.smartyoutubetv2.mobile.ui.channel.ChannelFastCache
+                                .rememberMetadata(host, fetchId, metadata);
                         updateLiveChatEntry(metadata);
                         mExactViews = metadata.getViewCount();
                         mUploadDate = metadata.getPublishedDate();
@@ -4459,7 +4461,10 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         if (channelRow != null) {
             channelRow.setOnClickListener(v -> {
                 Video current = PlaybackPresenter.instance(getContext()).getVideo();
-                if (current != null) ChannelPresenter.instance(getContext()).openChannel(current);
+                if (current != null && getContext() != null) {
+                    com.liskovsoft.smartyoutubetv2.mobile.ui.channel.ChannelFastLoader
+                            .openChannel(getContext(), current, current.channelId, null);
+                }
             });
         }
 

@@ -30,6 +30,17 @@ public class MobileChannelActivity extends MobileActivity {
         }
     }
 
+    @Override
+    protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        androidx.fragment.app.Fragment f =
+                getSupportFragmentManager().findFragmentById(R.id.mobile_channel_root);
+        if (f instanceof MobileChannelFragment) {
+            ((MobileChannelFragment) f).consumePendingFastSessionIfAny();
+        }
+    }
+
     // Keep ViewManager's logical stack in sync with the real back stack: when the channel is
     // genuinely left (Back), drop it so the player's startParentView() resolves to Home instead of
     // relaunching this channel (issues #33/#24) — which otherwise reappears on Back-from-player and

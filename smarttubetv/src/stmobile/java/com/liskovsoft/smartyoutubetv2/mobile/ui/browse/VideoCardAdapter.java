@@ -26,6 +26,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.ChannelPresenter;
 import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiMotion;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.channel.ChannelFastLoader;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileCardAvatarPrefs;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 
@@ -609,21 +610,13 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
         String cachedId = avatarKey != null
                 ? ChannelAvatarLoader.instance().channelIdFor(ctx, avatarKey) : null;
         String immediateId = CardChannelNavigationPolicy.resolveImmediateChannelId(video.channelId, cachedId);
-        ChannelPresenter presenter = ChannelPresenter.instance(ctx);
-        if (immediateId != null) {
-            // Clear any previous ChannelPresenter.mChannel so openChannel(String) never reads a
-            // stale channelId / title from an earlier Channel A visit.
-            presenter.setChannel(null);
-            presenter.openChannel(immediateId);
-            return true;
-        }
-        if (video.isPlaylistAsChannel()) {
-            MediaServiceManager.chooseChannelPresenter(ctx, video);
+        if (immediateId != null || video.videoId != null) {
+            ChannelFastLoader.openChannel(ctx, video, immediateId, avatarKey);
             return true;
         }
         if (ChannelPresenter.canOpenChannel(video)) {
             Toast.makeText(ctx.getApplicationContext(), R.string.mobile_opening_channel, Toast.LENGTH_SHORT).show();
-            presenter.openChannel(video);
+            ChannelPresenter.instance(ctx).openChannel(video);
             return true;
         }
         return false;

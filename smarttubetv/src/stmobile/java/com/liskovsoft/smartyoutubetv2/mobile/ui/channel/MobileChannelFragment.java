@@ -117,7 +117,13 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
     private boolean mSortOptionsRequested;
     private boolean mStandardTabsActive;
     private boolean mInitialLoadFinished;
+    private boolean mFirstBatchReceived;
+    private boolean mShowingCachedL2;
     private int mChannelGeneration;
+    @Nullable
+    private ChannelFastLoader.Session mFastSession;
+    @Nullable
+    private String mCachedAvatarHint;
     @Nullable
     private VideoGroup mFirstPlainVideoGroup;
     private final Set<Integer> mFetchedTabs = new HashSet<>();
@@ -228,19 +234,21 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
             public void onPageSelected(int position) {
                 updateSortChipsVisibility();
                 maybeFetchSelectedTab(position);
+                maybeLoadSortOptionsForVideosTab();
             }
         };
         mPager.registerOnPageChangeCallback(mPageChangeCallback);
         mSwipeRefresh.setOnRefreshListener(() -> {
-            // ChannelPresenter has no public refresh(); openChannel(id) is the reload path
-            // (clears the view and re-fetches the channel rows).
             String channelId = mPresenter != null ? mPresenter.getChannelId() : null;
-            if (channelId != null) {
+            if (channelId != null && getContext() != null) {
                 if (mAppBar != null) {
                     mAppBar.setExpanded(true, true);
                 }
                 mSwipeRefreshing = true;
-                mPresenter.openChannel(channelId);
+                CharSequence title = mTitleView != null ? mTitleView.getText() : null;
+                attachFastSession(ChannelFastLoader.startRefreshSession(
+                        getContext(), channelId,
+                        title != null ? title.toString() : null, mCachedAvatarHint));
             } else {
                 stopSwipeRefresh();
             }
@@ -273,20 +281,207 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
             }
         }
 
+        ChannelFastLoader.Session pending = ChannelFastLoader.takePendingSession();
+        if (pending != null) {
+            attachFastSession(pending);
+            return;
+        }
+
         initTabsForChannel();
 
         Video channel = mPresenter.getChannel();
+        String existingChannelId = mPresenter.getChannelId();
         if (channel != null && channel.getTitle() != null) {
             mTitleView.setText(channel.getTitle());
             if (mHeaderNameView != null) {
                 mHeaderNameView.setText(channel.getTitle());
             }
         }
+        applyCachedHeaderIfPresent(existingChannelId, null, null);
         updateHeaderCollapseVisuals(mAppBar, mAppBarOffset);
 
         setupSubscribeButton(channel);
 
+        if (!TextUtils.isEmpty(existingChannelId) && getContext() != null) {
+            ChannelFastCache.ChannelSnapshot l1 = ChannelFastCache.getFreshL1(existingChannelId);
+            if (l1 != null && !l1.groups.isEmpty()) {
+                mFirstBatchReceived = true;
+                mInitialLoadFinished = true;
+                for (VideoGroup g : l1.groups) {
+                    handleIncomingGroup(g);
+                }
+                showProgressBar(false);
+                return;
+            }
+            tryRestoreCachedL2(existingChannelId, mChannelGeneration);
+        }
+
         mPresenter.onViewInitialized();
+    }
+
+    /** Handles fast-opening a different channel when MobileChannelActivity is reused via singleTop. */
+    void consumePendingFastSessionIfAny() {
+        if (!isAdded() || mTabsAdapter == null) return;
+        ChannelFastLoader.Session pending = ChannelFastLoader.takePendingSession();
+        if (pending != null) {
+            attachFastSession(pending);
+        }
+    }
+
+    private void attachFastSession(@NonNull ChannelFastLoader.Session session) {
+        if (mFastSession != null) {
+            mFastSession.detach(mFastListener);
+            mFastSession.cancel();
+        }
+        mFastSession = session;
+        mCachedAvatarHint = session.avatarUrlHint;
+
+        // Reset view state cleanly for the new channel.
+        clear();
+
+        String cid = session.channelId;
+        if (!TextUtils.isEmpty(cid) && mPresenter != null) {
+            mPresenter.setChannel(null);
+            mPresenter.setChannelId(cid);
+            if (!mStandardTabsActive) {
+                initTabsForChannel();
+            }
+            setupSubscribeButton(null);
+        }
+
+        String displayTitle = !TextUtils.isEmpty(session.authorHint) ? session.authorHint : "";
+        if (mTitleView != null) mTitleView.setText(displayTitle);
+        if (mHeaderNameView != null) mHeaderNameView.setText(displayTitle);
+        applyCachedHeaderIfPresent(cid, session.authorHint, session.avatarUrlHint);
+        updateHeaderCollapseVisuals(mAppBar, mAppBarOffset);
+
+        if (!session.hitFreshL1) {
+            if (!TextUtils.isEmpty(cid)) {
+                tryRestoreCachedL2(cid, mChannelGeneration);
+            }
+            if (!mShowingCachedL2) {
+                showProgressBar(true);
+            }
+        }
+        session.attach(mFastListener);
+    }
+
+    private final ChannelFastLoader.Listener mFastListener = new ChannelFastLoader.Listener() {
+        @Override
+        public void onChannelResolved(@NonNull String channelId, @Nullable ChannelFastCache.HeaderInfo header) {
+            if (!isAdded() || mTabsAdapter == null) return;
+            if (mPresenter != null) {
+                mPresenter.setChannel(null);
+                mPresenter.setChannelId(channelId);
+            }
+            if (!mStandardTabsActive) {
+                initTabsForChannel();
+            }
+            setupSubscribeButton(null);
+            if (header != null) {
+                applyHeaderInfo(header);
+            } else {
+                applyCachedHeaderIfPresent(channelId, null, mCachedAvatarHint);
+            }
+            if (!mFirstBatchReceived && !mShowingCachedL2) {
+                tryRestoreCachedL2(channelId, mChannelGeneration);
+            }
+        }
+
+        @Override
+        public void onBatch(@NonNull List<VideoGroup> batch, boolean isFirstBatch) {
+            if (!isAdded() || mTabsAdapter == null || batch.isEmpty()) return;
+            if (isFirstBatch && mShowingCachedL2) {
+                // Swap out stale Rust L2 disk snapshot cleanly when live batch #1 lands
+                // while preserving the user's currently selected tab if they already switched.
+                int prevTab = mPager != null ? mPager.getCurrentItem() : 0;
+                mShowingCachedL2 = false;
+                mTabsAdapter.clear();
+                initTabsForChannel();
+                if (mPager != null && prevTab > 0 && prevTab < mTabsAdapter.getItemCount()) {
+                    mPager.setCurrentItem(prevTab, false);
+                }
+            }
+            mFirstBatchReceived = true;
+            for (VideoGroup g : batch) {
+                if (g != null && !g.isEmpty()) {
+                    handleIncomingGroup(g);
+                }
+            }
+            // Progressive first-paint: hide center spinner immediately on batch #1!
+            if (mProgressBar != null) {
+                mProgressBar.setVisibility(View.GONE);
+            }
+            stopSwipeRefresh();
+            if (isFirstBatch && mPager != null) {
+                maybeFetchSelectedTab(mPager.getCurrentItem());
+            }
+        }
+
+        @Override
+        public void onComplete(boolean hadError) {
+            if (!isAdded()) return;
+            showProgressBar(false);
+        }
+    };
+
+    private void tryRestoreCachedL2(@NonNull String channelId, int expectedGen) {
+        if (getContext() == null) return;
+        ChannelFastCache.loadL2Async(getContext(), channelId, (shelves, ageMs, decodeUs) -> {
+            if (!isAdded() || mTabsAdapter == null || expectedGen != mChannelGeneration
+                    || mFirstBatchReceived || shelves == null || shelves.isEmpty()) {
+                return;
+            }
+            mShowingCachedL2 = true;
+            for (VideoGroup g : shelves) {
+                if (g != null && !g.isEmpty()) {
+                    handleIncomingGroup(g);
+                }
+            }
+            if (mProgressBar != null) {
+                mProgressBar.setVisibility(View.GONE);
+            }
+        });
+    }
+
+    private void applyCachedHeaderIfPresent(@Nullable String channelId,
+                                            @Nullable String authorHint,
+                                            @Nullable String avatarHint) {
+        ChannelFastCache.HeaderInfo cached = !TextUtils.isEmpty(channelId)
+                ? ChannelFastCache.getFreshHeader(channelId) : null;
+        if (cached != null) {
+            applyHeaderInfo(cached);
+            return;
+        }
+        String name = !TextUtils.isEmpty(authorHint) ? authorHint
+                : (mTitleView != null && mTitleView.getText() != null ? mTitleView.getText().toString() : "");
+        if (!TextUtils.isEmpty(avatarHint)) {
+            bindHeader(name, avatarHint, null);
+        }
+    }
+
+    private void applyHeaderInfo(@NonNull ChannelFastCache.HeaderInfo info) {
+        if (!mUserToggledSubscribe && info.subscriptionKnown) {
+            mSubscribed = info.subscribed;
+            Video channel = mPresenter != null ? mPresenter.getChannel() : null;
+            if (channel != null) {
+                channel.isSubscribed = mSubscribed;
+            }
+            updateSubscribeButton();
+        }
+        if (info.notificationStates != null && !info.notificationStates.isEmpty()) {
+            mNotificationStates = info.notificationStates;
+            updateBellButton();
+        }
+        String displayName = !TextUtils.isEmpty(info.name) ? info.name
+                : (mTitleView != null && mTitleView.getText() != null ? mTitleView.getText().toString() : "");
+        if (mTitleView != null && !TextUtils.isEmpty(displayName)) {
+            mTitleView.setText(displayName);
+        }
+        bindHeader(displayName, info.avatarUrl, info.subscriberCount);
+        if (info.isComplete()) {
+            mSubscriptionResolved = true;
+        }
     }
 
     @Override
@@ -370,6 +565,7 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
         final boolean nextSubscribed = !prevSubscribed;
         mSubscribed = nextSubscribed;
         mUserToggledSubscribe = true;
+        ChannelFastCache.updateSubscribed(channelId, nextSubscribed);
 
         Video channel = mPresenter.getChannel();
         if (channel != null) {
@@ -386,6 +582,7 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
                 err -> {
                     if (!isAdded()) return;
                     mSubscribed = prevSubscribed;
+                    ChannelFastCache.updateSubscribed(channelId, prevSubscribed);
                     Video c = mPresenter != null ? mPresenter.getChannel() : null;
                     if (c != null) {
                         c.isSubscribed = prevSubscribed;
@@ -485,6 +682,7 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
                     if (!isAdded() || metadata == null) {
                         return;
                     }
+                    ChannelFastCache.rememberMetadata(getContext(), video.videoId, metadata);
                     if (!mUserToggledSubscribe) {
                         mSubscribed = metadata.isSubscribed();
                         Video channel = mPresenter != null ? mPresenter.getChannel() : null;
@@ -551,6 +749,7 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
     @Override
     public void onResume() {
         super.onResume();
+        consumePendingFastSessionIfAny();
         // Back from the player: the presenter pushes changed percent-watched as ACTION_SYNC.
         // Skip the first resume (right after creation) so it doesn't consume the changes
         // before the screen underneath gets them (same guard as MobileSearchFragment).
@@ -563,6 +762,11 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        if (mFastSession != null) {
+            mFastSession.detach(mFastListener);
+            mFastSession.cancel();
+            mFastSession = null;
+        }
         if (mTabsMediator != null) {
             mTabsMediator.detach();
             mTabsMediator = null;
@@ -758,8 +962,14 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
         }
         mTabsAdapter.appendHomeShelf(group);
         routeGroupToBucketTab(group, hideShorts);
-        maybeResolveSubscribedState(group);
-        maybeLoadSortOptions(group);
+        // Hide center progress spinner immediately as soon as the first shelf is visible!
+        if (mProgressBar != null) {
+            mProgressBar.setVisibility(View.GONE);
+        }
+        if (!mShowingCachedL2) {
+            maybeResolveSubscribedState(group);
+        }
+        maybeLoadSortOptionsForVideosTab();
     }
 
     private void routeGroupToBucketTab(VideoGroup group, boolean hideShorts) {
@@ -832,17 +1042,13 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
             return;
         }
         int tabType = mTabsAdapter.getTabType(position);
-        if (tabType == ChannelTabsPolicy.TAB_HOME || tabType == ChannelTabsPolicy.TAB_SEARCH) {
-            return;
-        }
-        if (!mInitialLoadFinished) {
-            // Wait for ChannelPresenter's initial load to finish so we don't duplicate a tab
-            // the initial response is already about to deliver; showProgressBar(false) retries.
-            return;
-        }
-        if (mTabsAdapter.hasTabContent(tabType)
-                || mFetchedTabs.contains(tabType)
-                || mTabsAdapter.isTabLoading(tabType)) {
+        if (!ChannelFastLoadPolicy.canStartLazyTabFetch(
+                tabType,
+                mInitialLoadFinished,
+                mFirstBatchReceived,
+                mTabsAdapter.hasTabContent(tabType),
+                mFetchedTabs.contains(tabType),
+                mTabsAdapter.isTabLoading(tabType))) {
             return;
         }
         if (tabType == ChannelTabsPolicy.TAB_POSTS) {
@@ -910,7 +1116,9 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
                         if (bucket == tabType) {
                             mTabsAdapter.setTabGroup(tabType, vg, tabType != ChannelTabsPolicy.TAB_VIDEOS);
                             maybeResolveSubscribedState(vg);
-                            maybeLoadSortOptions(vg);
+                            if (tabType == ChannelTabsPolicy.TAB_VIDEOS) {
+                                maybeLoadSortOptionsForVideosTab();
+                            }
                         } else if (bucket != ChannelTabsPolicy.TAB_HOME
                                 && ChannelTabsPolicy.shouldShowTab(bucket, hideShorts)
                                 && !mTabsAdapter.hasTabContent(bucket)) {
@@ -1017,6 +1225,8 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
         mPostsLoadingMore = false;
         mFirstPlainVideoGroup = null;
         mInitialLoadFinished = false;
+        mFirstBatchReceived = false;
+        mShowingCachedL2 = false;
         mStandardTabsActive = false;
         if (mTabsAdapter != null) {
             mTabsAdapter.clear();
@@ -1070,9 +1280,15 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
 
     // ----- sort (Latest / Popular / Oldest) -----
 
-    /** Loads the channel's Videos sort chips once the first plain-video group arrives. */
-    private void maybeLoadSortOptions(VideoGroup group) {
-        if (mSortOptionsRequested || !isPlainVideoGroup(group)) {
+    /** Lazily loads Videos sort chips ONLY once the user actually views the Videos tab. */
+    private void maybeLoadSortOptionsForVideosTab() {
+        if (!mStandardTabsActive || mPager == null || mTabsAdapter == null || mPresenter == null) {
+            return;
+        }
+        int activeTab = mTabsAdapter.getTabType(mPager.getCurrentItem());
+        String channelId = mPresenter.getChannelId();
+        if (!ChannelFastLoadPolicy.shouldFetchSortOptionsNow(
+                activeTab, mSortOptionsRequested, !TextUtils.isEmpty(channelId))) {
             return;
         }
         mSortOptionsRequested = true;
