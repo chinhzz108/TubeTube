@@ -7,7 +7,17 @@ import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 public class BufferingDetector {
     private static final long BUFFERING_WINDOW_MS = 60_000;
     private static final long BUFFERING_DURATION_MS = 20_000;
-    
+    private static volatile long sBufferingDurationMs = BUFFERING_DURATION_MS;
+
+    /** Allows phone builds to tune long-buffering recovery timeout without altering TV's 20s default. */
+    public static void setBufferingDurationMs(long durationMs) {
+        sBufferingDurationMs = Math.max(5_000L, durationMs);
+    }
+
+    public static long getBufferingDurationMs() {
+        return sBufferingDurationMs;
+    }
+
     private long mBeginTimeMs;
     private long mStartTimeMs;
     private long mTotalDurationMs;
@@ -30,7 +40,7 @@ public class BufferingDetector {
             mTotalDurationMs = 0;
         }
         mStartTimeMs = currentTimeMs;
-        Utils.postDelayed(mOnLongBuffering, Math.max(0, BUFFERING_DURATION_MS - mTotalDurationMs));
+        Utils.postDelayed(mOnLongBuffering, Math.max(0, sBufferingDurationMs - mTotalDurationMs));
     }
 
     public void onStopBuffering() {

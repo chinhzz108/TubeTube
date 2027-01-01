@@ -30,6 +30,14 @@ public class DashDefaultLoadErrorHandlingPolicy extends DefaultLoadErrorHandling
      */
     @Override
     public long getRetryDelayMsFor(int dataType, long loadDurationMs, IOException exception, int errorCount) {
+        if (exception instanceof InvalidResponseCodeException) {
+            int code = ((InvalidResponseCodeException) exception).responseCode;
+            // Expired/refused DASH URLs (401/403) won't recover on repeated retries: fail fast
+            // after 1 quick retry so ErrorFixerController refreshes stream URLs immediately.
+            if ((code == 401 || code == 403) && errorCount >= 2) {
+                return C.TIME_UNSET;
+            }
+        }
         return exception instanceof ParserException
                 || exception instanceof FileNotFoundException
                 || exception instanceof UnexpectedLoaderException

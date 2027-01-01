@@ -190,12 +190,18 @@ final class SabrMediaPeriod
 
     @Override
     public long getAdjustedSeekPositionUs(long positionUs, SeekParameters seekParameters) {
+        ChunkSampleStream<SabrChunkSource> audioFallback = null;
         for (ChunkSampleStream<SabrChunkSource> sampleStream : sampleStreams) {
             if (sampleStream.primaryTrackType == C.TRACK_TYPE_VIDEO) {
                 return sampleStream.getAdjustedSeekPositionUs(positionUs, seekParameters);
             }
+            if (sampleStream.primaryTrackType == C.TRACK_TYPE_AUDIO) {
+                audioFallback = sampleStream;
+            }
         }
-        return positionUs;
+        return audioFallback != null
+                ? audioFallback.getAdjustedSeekPositionUs(positionUs, seekParameters)
+                : positionUs;
     }
 
     @Override

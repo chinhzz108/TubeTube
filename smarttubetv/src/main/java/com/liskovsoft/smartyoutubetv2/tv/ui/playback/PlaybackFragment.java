@@ -604,9 +604,8 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
 
             @Override
             public Boolean shouldForward(@NonNull Player player, @NonNull DoubleTapPlayerView playerView, float posX) {
-                if (player.getPlaybackState() == PlaybackState.STATE_ERROR ||
-                        player.getPlaybackState() == PlaybackState.STATE_NONE ||
-                        player.getPlaybackState() == PlaybackState.STATE_STOPPED) {
+                int state = player.getPlaybackState();
+                if (state == Player.STATE_IDLE || state == Player.STATE_ENDED) {
 
                     playerView.cancelInDoubleTapMode();
                     return false;

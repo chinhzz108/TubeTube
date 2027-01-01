@@ -29,23 +29,35 @@ public class ErrorFixerAndVideoLoaderTest {
                 ErrorFixerController.LONG_BUFFERING_RELOAD_ONLY,
                 ErrorFixerController.decideLongBufferingAction(0L, false, true, 0));
 
-        // Second stall at start (0ms): silently fall back to next client once without scary toast.
+        // Second stall at start (0ms): silently fall back to next client without scary toast.
         assertEquals(
                 ErrorFixerController.LONG_BUFFERING_SWITCH_CLIENT_SILENT,
                 ErrorFixerController.decideLongBufferingAction(0L, false, true, 1));
 
-        // Third+ stall at start: stop thrashing clients, reload only.
+        // Third stall at start (0ms): silently restart engine + switch client once.
         assertEquals(
-                ErrorFixerController.LONG_BUFFERING_RELOAD_ONLY,
+                ErrorFixerController.LONG_BUFFERING_RESTART_ENGINE_SILENT,
                 ErrorFixerController.decideLongBufferingAction(0L, false, true, 2));
 
-        // Stall mid-video (e.g. slow seek or resume from multitasking at 45s): NEVER switch client.
+        // Fourth+ stall at start: stop thrashing clients, reload only.
+        assertEquals(
+                ErrorFixerController.LONG_BUFFERING_RELOAD_ONLY,
+                ErrorFixerController.decideLongBufferingAction(0L, false, true, 3));
+
+        // Mid-video / post-seek stall (e.g. 45s): attempt 0 reloads silently; attempts 1-2 silently
+        // restart engine + switch client to heal wedged MediaCodec/AudioTrack/SABR; attempt 3+ stops thrashing.
         assertEquals(
                 ErrorFixerController.LONG_BUFFERING_RELOAD_ONLY,
                 ErrorFixerController.decideLongBufferingAction(45_000L, false, true, 0));
         assertEquals(
-                ErrorFixerController.LONG_BUFFERING_RELOAD_ONLY,
+                ErrorFixerController.LONG_BUFFERING_RESTART_ENGINE_SILENT,
                 ErrorFixerController.decideLongBufferingAction(45_000L, false, true, 1));
+        assertEquals(
+                ErrorFixerController.LONG_BUFFERING_RESTART_ENGINE_SILENT,
+                ErrorFixerController.decideLongBufferingAction(45_000L, false, true, 2));
+        assertEquals(
+                ErrorFixerController.LONG_BUFFERING_RELOAD_ONLY,
+                ErrorFixerController.decideLongBufferingAction(45_000L, false, true, 3));
     }
 
     @Test

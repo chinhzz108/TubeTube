@@ -259,7 +259,7 @@ public class DefaultSabrChunkSource implements SabrChunkSource {
         for (int i = 0; i < representationHolders.length; i++) {
             Representation representation = representations.get(trackSelection.getIndexInTrackGroup(i));
             if (stream == null && RepresentationHolder.needsExtractor(representation)) {
-                stream = manifest.getSabrStream(trackType);
+                stream = manifest.createFreshSabrStream(trackType);
                 stream.setFormatSelector(formatSelector);
             }
             representationHolders[i] =
@@ -307,6 +307,9 @@ public class DefaultSabrChunkSource implements SabrChunkSource {
     public void updateTrackSelection(TrackSelection trackSelection) {
         this.trackSelection = trackSelection;
         this.formatSelector = createFormatSelector(trackType, trackSelection);
+        if (sabrStream != null) {
+            sabrStream.setFormatSelector(this.formatSelector);
+        }
     }
 
     @Override
@@ -648,6 +651,22 @@ public class DefaultSabrChunkSource implements SabrChunkSource {
                         vodEofZeroProgressCount = 0;
                     } else if (lastMediaItag == completedItag) {
                         vodEofZeroProgressCount++;
+                        long periodDurationUs = manifest.getPeriodDurationUs(periodIndex);
+                        boolean nearEof = periodDurationUs != C.TIME_UNSET
+                                && nextStartMs >= 0L
+                                && (nextStartMs * 1_000L + 10_000_000L) >= periodDurationUs;
+                        if (!nearEof && !sabrStream.isEndOfTrackReached()) {
+                            if (vodEofZeroProgressCount == 2
+                                    && chunk.dataSpec != null && chunk.dataSpec.uri != null
+                                    && manifest.maybeUseNextCdn(chunk.dataSpec.uri.toString())) {
+                                Log.w(TAG, "SABR VOD returned 2 consecutive empty chunks mid-video; switching CDN");
+                            } else if (vodEofZeroProgressCount >= 4) {
+                                Log.e(TAG, "SABR VOD stalled mid-video after " + vodEofZeroProgressCount
+                                        + " consecutive empty responses; surfacing fatal error for recovery");
+                                fatalError = new IOException(
+                                        "SABR VOD stalled: " + vodEofZeroProgressCount + " consecutive empty responses");
+                            }
+                        }
                     }
                 }
                 if (progressed && vodHook != null && vodDataSourceFactory != null
@@ -721,14 +740,16 @@ public class DefaultSabrChunkSource implements SabrChunkSource {
             return false;
         }
 
-        if (!cancelable) {
-            return false;
+        if (sabrStream != null) {
+            sabrStream.setReplayingCache(false);
         }
+
         // If a local Flash SABR cache chunk fails (e.g. interrupted/corrupted local read), evict it
-        // immediately and discard cleanly so ExoPlayer retries from network instead of looping.
+        // immediately even when !cancelable so any subsequent reload/retry goes straight to network.
         if (chunk.dataSpec != null && chunk.dataSpec.uri != null
                 && "sabr-cache".equals(chunk.dataSpec.uri.getScheme())) {
-            Log.w(TAG, "Cached SABR chunk failed; evicting & falling back to network: " + e.getMessage());
+            Log.w(TAG, "Cached SABR chunk failed (cancelable=" + cancelable
+                    + "); evicting & falling back to network: " + e.getMessage());
             SabrVodDiskCacheHook vodHook = SabrVodDiskCacheHook.Holder.sInstance;
             if (vodHook != null) {
                 vodHook.onCachedChunkFailed(
@@ -740,8 +761,15 @@ public class DefaultSabrChunkSource implements SabrChunkSource {
                         lastMediaWantedSeq,
                         "load_error:" + e.getClass().getSimpleName());
             }
-            resetSampleDeduplicator();
-            return true;
+            if (cancelable) {
+                resetSampleDeduplicator();
+                return true;
+            }
+            return false;
+        }
+
+        if (!cancelable) {
+            return false;
         }
         if (!(chunk instanceof SingleSampleMediaChunk) && isEndpointConnectionFailure(chunk, e)) {
             if (!ValidatedNetwork.isAvailable()) {

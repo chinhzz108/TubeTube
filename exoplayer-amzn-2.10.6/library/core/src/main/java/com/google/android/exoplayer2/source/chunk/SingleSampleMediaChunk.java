@@ -20,6 +20,7 @@ import com.google.android.exoplayer2.Format;
 import com.google.android.exoplayer2.extractor.DefaultExtractorInput;
 import com.google.android.exoplayer2.extractor.ExtractorInput;
 import com.google.android.exoplayer2.extractor.TrackOutput;
+import com.google.android.exoplayer2.upstream.CancelableDataSource;
 import com.google.android.exoplayer2.upstream.DataSource;
 import com.google.android.exoplayer2.upstream.DataSpec;
 import com.google.android.exoplayer2.util.Util;
@@ -35,6 +36,7 @@ public final class SingleSampleMediaChunk extends BaseMediaChunk {
 
   private long nextLoadPosition;
   private boolean loadCompleted;
+  private volatile boolean loadCanceled;
 
   /**
    * @param dataSource The source from which the data should be loaded.
@@ -85,12 +87,18 @@ public final class SingleSampleMediaChunk extends BaseMediaChunk {
 
   @Override
   public void cancelLoad() {
-    // Do nothing.
+    loadCanceled = true;
+    if (dataSource instanceof CancelableDataSource) {
+      ((CancelableDataSource) dataSource).cancel();
+    }
   }
 
   @SuppressWarnings("NonAtomicVolatileUpdate")
   @Override
   public void load() throws IOException, InterruptedException {
+    if (loadCanceled) {
+      return;
+    }
     DataSpec loadDataSpec = dataSpec.subrange(nextLoadPosition);
     try {
       // Create and open the input.
@@ -106,16 +114,18 @@ public final class SingleSampleMediaChunk extends BaseMediaChunk {
       trackOutput.format(sampleFormat);
       // Load the sample data.
       int result = 0;
-      while (result != C.RESULT_END_OF_INPUT) {
+      while (result != C.RESULT_END_OF_INPUT && !loadCanceled) {
         nextLoadPosition += result;
         result = trackOutput.sampleData(extractorInput, Integer.MAX_VALUE, true);
       }
-      int sampleSize = (int) nextLoadPosition;
-      trackOutput.sampleMetadata(startTimeUs, C.BUFFER_FLAG_KEY_FRAME, sampleSize, 0, null);
+      if (!loadCanceled) {
+        int sampleSize = (int) nextLoadPosition;
+        trackOutput.sampleMetadata(startTimeUs, C.BUFFER_FLAG_KEY_FRAME, sampleSize, 0, null);
+      }
     } finally {
       Util.closeQuietly(dataSource);
     }
-    loadCompleted = true;
+    loadCompleted = !loadCanceled;
   }
 
 }

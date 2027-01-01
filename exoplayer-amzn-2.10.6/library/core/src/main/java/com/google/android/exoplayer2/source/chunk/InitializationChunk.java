@@ -77,6 +77,13 @@ public final class InitializationChunk extends Chunk {
     if (loadCanceled) {
       return;
     }
+    // HTTP POST (e.g., SABR init) and sabr-cache:// streams cannot resume via byte Range:
+    // restarting from byte 0 ensures extractorWrapper.init() runs and UMP framing stays aligned.
+    if (nextLoadPosition != 0
+        && (dataSpec.httpMethod == DataSpec.HTTP_METHOD_POST
+            || (dataSpec.uri != null && "sabr-cache".equals(dataSpec.uri.getScheme())))) {
+      nextLoadPosition = 0;
+    }
     DataSpec loadDataSpec = dataSpec.subrange(nextLoadPosition);
     try {
       // Create and open the input.

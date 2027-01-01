@@ -113,9 +113,17 @@ public class SingleVideoDiskCachePolicyTest {
         assertEquals(600_000L, parsed[3]);
         assertEquals(0L, parsed[4]);
 
-        // Ephemeral tokens & CDN host differences MUST produce the EXACT same canonical SimpleCache key
-        assertEquals("v_abc123XYZ00_i_308", TubeTubeRustBridge.canonicalStreamCacheKey("abc123XYZ00", url1));
-        assertEquals("v_abc123XYZ00_i_308", TubeTubeRustBridge.canonicalStreamCacheKey("abc123XYZ00", url2));
+        // Ephemeral tokens & CDN host differences MUST produce the EXACT same canonical SimpleCache key,
+        // while distinct clen variants stay isolated to avoid SimpleCache length-mismatch crashes.
+        assertEquals("v_abc123XYZ00_i_308_c_600000000", TubeTubeRustBridge.canonicalStreamCacheKey("abc123XYZ00", url1));
+        assertEquals("v_abc123XYZ00_i_308_c_600000000", TubeTubeRustBridge.canonicalStreamCacheKey("abc123XYZ00", url2));
+        String urlDiffClen = "https://rr1---sn.googlevideo.com/videoplayback?itag=308&clen=600000999&dur=600.0&mime=video%2Fwebm";
+        assertFalse(TubeTubeRustBridge.canonicalStreamCacheKey("abc123XYZ00", url1)
+                .equals(TubeTubeRustBridge.canonicalStreamCacheKey("abc123XYZ00", urlDiffClen)));
+
+        // Explicit ?range=... sub-segment URLs must NOT be marked as monolithic cacheable VODs.
+        String rangedUrl = "https://rr1---sn.googlevideo.com/videoplayback?itag=308&clen=600000000&range=0-1048575";
+        assertEquals(0L, TubeTubeRustBridge.parseStreamUrl(rangedUrl)[0]);
 
         // Multi-language / dubbed audio streams sharing an itag but differing in xtags MUST NOT collide!
         String audioEn = "https://rr1---sn.googlevideo.com/videoplayback?itag=251&clen=12000000&dur=600.0&mime=audio%2Fwebm&xtags=acont%3Doriginal%3Alang%3Den&rn=1";

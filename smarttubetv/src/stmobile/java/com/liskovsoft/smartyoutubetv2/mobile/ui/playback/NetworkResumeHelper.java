@@ -129,7 +129,17 @@ final class NetworkResumeHelper {
     /** Any thread. */
     private void onConnectivityChanged(boolean up) {
         mHandler.post(() -> {
-            if (!mStarted || up == mNetworkUp) {
+            if (!mStarted) {
+                return;
+            }
+            if (up == mNetworkUp) {
+                // Transient <1.5s offline blip: ConnectivityManager may report onAvailable while
+                // mNetworkUp remained true, yet ErrorFixerController skipped an error while offline.
+                if (up && mHost.isEngineActive() && mHost.isErrorSkipped()) {
+                    if (mPolicy.onNetworkAvailable(true, true) == Action.SCHEDULE_CHECK) {
+                        schedule(NetworkResumePolicy.GRACE_MS);
+                    }
+                }
                 return;
             }
             mNetworkUp = up;

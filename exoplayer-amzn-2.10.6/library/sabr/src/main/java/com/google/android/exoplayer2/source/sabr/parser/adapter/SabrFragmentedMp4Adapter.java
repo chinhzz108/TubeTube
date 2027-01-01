@@ -89,7 +89,7 @@ public class SabrFragmentedMp4Adapter extends FragmentedMp4Extractor {
         } catch (IOException | IllegalStateException e) {
             IOException connectionError = SabrStream.getConnectionError(e);
 
-            if (connectionError == null) {
+            if (connectionError == null || sabrStream.isReplayingCache()) {
                 throw e;
             }
 

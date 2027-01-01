@@ -41,17 +41,18 @@ public class SabrMatroskaAdapter extends MatroskaExtractor {
             // Swallowed below, a SabrProtocolError ended the chunk as if it had loaded, empty, and the app never heard of it
             Log.e(TAG, "Propagating SABR control signal: %s", e.getMessage());
             throw e;
-        } catch (Exception e) {
-            Log.e(TAG, "User doing seek? %s: %s", e.getClass().getSimpleName(), e.getMessage());
-            e.printStackTrace();
-
+        } catch (IOException | IllegalStateException e) {
             IOException connectionError = SabrStream.getConnectionError(e);
 
-            if (connectionError != null) {
-                // FIX: the connection broke in the middle of the response. A media network that stalls is left as after a
-                // failed load (see DefaultSabrChunkSource.onChunkLoadCompleted).
-                sabrStream.setResponseError(connectionError);
+            if (connectionError == null || sabrStream.isReplayingCache()) {
+                throw e;
             }
+
+            // FIX: a retry would resume the response at a byte offset, which a SABR request can't do ("Unknown part
+            // encountered"), and fail the playback. The chunk ends with the media it has instead: the next request
+            // gets the segment again, and SabrSampleDeduplicator drops what is already queued.
+            Log.e(TAG, "MatroskaAdapter: the response broke off: %s", e.getMessage());
+            sabrStream.setResponseError(connectionError);
         } finally {
             if (result != RESULT_CONTINUE) {
                 Log.e(TAG, "MatroskaAdapter: disposing, result=%s", result);

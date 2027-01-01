@@ -845,6 +845,25 @@ public class SabrProcessor {
         return newestLiveHeaders.get(iTag);
     }
 
+    public void clearPartialSegments() {
+        partialSegments.clear();
+    }
+
+    /* package */ void copySessionStateFrom(@Nullable SabrProcessor previous) {
+        if (previous == null) {
+            return;
+        }
+        if (previous.nextRequestPolicy != null) {
+            this.nextRequestPolicy = previous.nextRequestPolicy;
+        }
+        if (!previous.sabrContextUpdates.isEmpty()) {
+            this.sabrContextUpdates.putAll(previous.sabrContextUpdates);
+        }
+        if (!previous.sabrContextsToSend.isEmpty()) {
+            this.sabrContextsToSend.addAll(previous.sabrContextsToSend);
+        }
+    }
+
     public void reset(int iTag) {
         newestLiveHeaders.remove(iTag);
         MediaHeader mediaHeader = initializedFormats.get(iTag);

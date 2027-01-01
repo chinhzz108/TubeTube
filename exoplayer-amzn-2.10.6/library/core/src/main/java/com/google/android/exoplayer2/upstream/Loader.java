@@ -367,10 +367,10 @@ public final class Loader implements LoaderErrorThrower {
         }
       } else {
         canceled = true;
-        loadable.cancelLoad();
         if (executorThread != null) {
           executorThread.interrupt();
         }
+        loadable.cancelLoad();
       }
       if (released) {
         finish();

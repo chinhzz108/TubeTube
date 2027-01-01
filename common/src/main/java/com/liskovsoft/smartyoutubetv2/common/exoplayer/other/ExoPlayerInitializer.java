@@ -201,8 +201,10 @@ public class ExoPlayerInitializer {
         // NOTE: Avoid using seekParameters. ContentBlock hangs because of constant skipping to the segment start.
         // ContentBlock hangs on the last segment: https://www.youtube.com/watch?v=pYymRbfjKv8
 
-        // Fix seeking on TextureView (some devices only)
-        if (mPlayerTweaksData.isTextureViewEnabled()) {
+        // Fix seeking on TextureView (some devices only). Modern phones opt out via hook
+        // so exact seeks aren't snapped to coarse keyframes across 5-10s GOP intervals.
+        if (mPlayerTweaksData.isTextureViewEnabled()
+                && !PlaybackBufferHooks.sDisableClosestSyncForTextureView) {
             // Also, live stream (dash) seeking fix
             player.setSeekParameters(SeekParameters.CLOSEST_SYNC);
         }

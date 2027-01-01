@@ -422,6 +422,14 @@ public class ExoPlayerController implements Player.EventListener, LiveStateProvi
     public void onPositionDiscontinuity(int reason) {
         Log.e(TAG, "onPositionDiscontinuity");
 
+        if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+            com.liskovsoft.smartyoutubetv2.common.exoplayer.other.PlaybackBufferHooks.SeekListener listener =
+                    com.liskovsoft.smartyoutubetv2.common.exoplayer.other.PlaybackBufferHooks.sSeekListener;
+            if (listener != null) {
+                listener.onExoSeek(getPositionMs());
+            }
+        }
+
         // Fix video loop on 480p with legacy codes enabled
         if (reason == Player.DISCONTINUITY_REASON_PERIOD_TRANSITION) {
             mPlayer.stop();

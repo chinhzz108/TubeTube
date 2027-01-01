@@ -31,6 +31,7 @@ import com.google.android.exoplayer2.source.sabr.protos.videostreaming.StreamPro
 import com.google.android.exoplayer2.source.sabr.protos.videostreaming.StreamProtectionStatus.Status;
 import com.google.android.exoplayer2.source.sabr.protos.videostreaming.StreamerContext;
 import com.google.android.exoplayer2.source.sabr.protos.videostreaming.StreamerContext.ClientInfo;
+import com.google.android.exoplayer2.source.sabr.protos.videostreaming.VideoPlaybackAbrRequest;
 import com.google.android.exoplayer2.testutil.FakeExtractorInput;
 
 import java.io.ByteArrayOutputStream;
@@ -285,6 +286,75 @@ public class SabrStreamBrokenResponseTest {
             //noinspection ResultOfMethodCallIgnored
             tmp.delete();
         }
+    }
+
+    /**
+     * Regression tests for seek-freeze / ABR-switch SABR bugs:
+     * 1. {@code createFreshSabrStream()} isolates mutable initializedFormats while preserving session
+     *    URL, protection status, and playback cookie.
+     * 2. {@code createVideoPlaybackAbrRequest(trackType, true)} omits target-track BufferedRange so
+     *    re-selecting an earlier itag never loops on InitializationChunk.
+     * 3. {@code SabrStream.reset(iTag)} sentinel (startMs=-1, seq=0) emits no bogus BufferedRange.
+     */
+    @Test
+    public void sabrInitRequestAndResetOmitStaleBufferedRangesAndFreshStreamPreservesSession() throws Exception {
+        SabrManifest manifest = new SabrManifest(
+                C.TIME_UNSET, 60_000L, 1_500L, false,
+                C.TIME_UNSET, C.TIME_UNSET, C.TIME_UNSET, C.TIME_UNSET,
+                java.util.Collections.emptyList(),
+                "https://rr1---sn-primary.googlevideo.com/videoplayback",
+                "Cg==", null, "test", ClientInfo.getDefaultInstance(), null);
+
+        SabrStream first = manifest.createFreshSabrStream(C.TRACK_TYPE_AUDIO);
+        first.setFormatSelector(new AudioSelector("audio", false, FormatId.newBuilder().setItag(ITAG).build()));
+
+        // Feed a real segment + redirect + cookie + OK protection status into the first stream.
+        ByteArrayOutputStream resp = new ByteArrayOutputStream();
+        part(resp, UMPPartId.STREAM_PROTECTION_STATUS,
+                StreamProtectionStatus.newBuilder().setStatus(Status.OK).build().toByteArray());
+        part(resp, UMPPartId.SABR_REDIRECT,
+                SabrRedirect.newBuilder().setRedirectUrl("https://rr7---sn-alt.googlevideo.com/videoplayback").build().toByteArray());
+        PlaybackCookie cookie = PlaybackCookie.newBuilder().setResolution(1080).setField2(77).build();
+        part(resp, UMPPartId.NEXT_REQUEST_POLICY,
+                NextRequestPolicy.newBuilder().setPlaybackCookie(cookie).build().toByteArray());
+        part(resp, UMPPartId.FORMAT_INITIALIZATION_METADATA, formatMetadata());
+        part(resp, UMPPartId.MEDIA_HEADER, MediaHeader.newBuilder()
+                .setHeaderId(1)
+                .setVideoId("test")
+                .setItag(ITAG)
+                .setFormatId(FormatId.newBuilder().setItag(ITAG).build())
+                .setSequenceNumber(3)
+                .setStartMs(10_000)
+                .setDurationMs(5_000)
+                .build().toByteArray());
+        part(resp, UMPPartId.MEDIA, new byte[] {1, 0x41, 0x42});
+        part(resp, UMPPartId.MEDIA_END, new byte[] {1});
+        read(first, resp.toByteArray());
+
+        assertNotNull(first.getInitializedFormat(ITAG));
+
+        // 1. Media request includes BufferedRange(seq=3); init request MUST omit it!
+        VideoPlaybackAbrRequest mediaReq = manifest.createVideoPlaybackAbrRequest(C.TRACK_TYPE_AUDIO, false);
+        assertEquals(1, mediaReq.getBufferedRangesCount());
+        assertEquals(3, mediaReq.getBufferedRanges(0).getStartSegmentIndex());
+
+        VideoPlaybackAbrRequest initReq = manifest.createVideoPlaybackAbrRequest(C.TRACK_TYPE_AUDIO, true);
+        assertEquals(0, initReq.getBufferedRangesCount());
+
+        // 2. After seek reset(ITAG) writes sentinel startMs=-1 / seq=0, media request MUST omit bogus BufferedRange!
+        first.reset(ITAG);
+        VideoPlaybackAbrRequest postSeekReq = manifest.createVideoPlaybackAbrRequest(C.TRACK_TYPE_AUDIO, false, 0L);
+        assertEquals(0, postSeekReq.getBufferedRangesCount());
+
+        // 3. Quality switch creates a fresh SabrStream: preserves session URL, protection & cookie,
+        //    without sharing mutable initializedFormats from the old stream.
+        SabrStream fresh = manifest.createFreshSabrStream(C.TRACK_TYPE_AUDIO);
+        fresh.setFormatSelector(new AudioSelector("audio", false, FormatId.newBuilder().setItag(ITAG).build()));
+        assertEquals("https://rr7---sn-alt.googlevideo.com/videoplayback", fresh.getUrl());
+        assertTrue(fresh.isProtectionOk());
+        assertNull(fresh.getInitializedFormat(ITAG));
+        StreamerContext ctx = fresh.createStreamerContext();
+        assertArrayEquals(cookie.toByteArray(), ctx.getPlaybackCookie().toByteArray());
     }
 
     private static void writeVarPart(ByteArrayOutputStream out, int partId, byte[] payload) throws Exception {

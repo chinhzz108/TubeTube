@@ -129,6 +129,7 @@ import java.lang.reflect.Method;
 
   private static final long FORCE_RESET_WORKAROUND_TIMEOUT_MS = 200;
   private static final long MOBILE_FORCE_RESET_WORKAROUND_TIMEOUT_MS = 500;
+  private static final long MOBILE_PLAYHEAD_STALL_TIMEOUT_MS = 1_500;
 
   private static final int MAX_PLAYHEAD_OFFSET_COUNT = 10;
   private static final int MIN_PLAYHEAD_OFFSET_SAMPLE_INTERVAL_US = 30000;
@@ -171,6 +172,8 @@ import java.lang.reflect.Method;
   private int playheadOffsetCount;
   private long stopTimestampUs;
   private long forceResetWorkaroundTimeMs;
+  private long lastAdvancingPlayheadPosition;
+  private long lastAdvancingPlayheadTimeMs;
   private long stopPlaybackHeadPosition;
   private long endPlaybackHeadPosition;
 
@@ -224,6 +227,8 @@ import java.lang.reflect.Method;
     hasData = false;
     stopTimestampUs = C.TIME_UNSET;
     forceResetWorkaroundTimeMs = C.TIME_UNSET;
+    lastAdvancingPlayheadPosition = 0;
+    lastAdvancingPlayheadTimeMs = C.TIME_UNSET;
     latencyUs = 0;
   }
 
@@ -314,6 +319,7 @@ import java.lang.reflect.Method;
       log.d("start");
     }
     Assertions.checkNotNull(audioTimestampPoller).reset();
+    lastAdvancingPlayheadTimeMs = C.TIME_UNSET;
     resumeSystemTimeUs = System.nanoTime() / 1000; // AMZN_CHANGE_ONELINE
   }
 
@@ -373,12 +379,28 @@ import java.lang.reflect.Method;
 
   /** Returns whether the track is in an invalid state and must be recreated. */
   public boolean isStalled(long writtenFrames) {
-    long timeoutMs = DefaultAudioSink.isMobileAudioHardeningEnabled()
+    boolean mobileHardening = DefaultAudioSink.isMobileAudioHardeningEnabled();
+    long timeoutMs = mobileHardening
         ? MOBILE_FORCE_RESET_WORKAROUND_TIMEOUT_MS
         : FORCE_RESET_WORKAROUND_TIMEOUT_MS;
-    return forceResetWorkaroundTimeMs != C.TIME_UNSET
+    if (forceResetWorkaroundTimeMs != C.TIME_UNSET
         && writtenFrames > 0
-        && SystemClock.elapsedRealtime() - forceResetWorkaroundTimeMs >= timeoutMs;
+        && SystemClock.elapsedRealtime() - forceResetWorkaroundTimeMs >= timeoutMs) {
+      return true;
+    }
+    if (mobileHardening
+        && audioTrack != null
+        && stopTimestampUs == C.TIME_UNSET
+        && writtenFrames > 0
+        && audioTrack.getPlayState() == PLAYSTATE_PLAYING) {
+      long currentHead = getPlaybackHeadPosition();
+      if (writtenFrames > currentHead
+          && lastAdvancingPlayheadTimeMs != C.TIME_UNSET
+          && SystemClock.elapsedRealtime() - lastAdvancingPlayheadTimeMs >= MOBILE_PLAYHEAD_STALL_TIMEOUT_MS) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -422,6 +444,7 @@ import java.lang.reflect.Method;
     }
  
     resetSyncParams();
+    lastAdvancingPlayheadTimeMs = C.TIME_UNSET;
     if (stopTimestampUs == C.TIME_UNSET) {
       // The audio track is going to be paused, so reset the timestamp poller to ensure it doesn't
       // supply an advancing position.
@@ -442,6 +465,8 @@ import java.lang.reflect.Method;
     }
 
     resetSyncParams();
+    lastAdvancingPlayheadPosition = 0;
+    lastAdvancingPlayheadTimeMs = C.TIME_UNSET;
     audioTrack = null;
     audioTimestampPoller = null;
   }
@@ -671,7 +696,17 @@ import java.lang.reflect.Method;
     }
     // AMZN_CHANGE_END
     lastRawPlaybackHeadPosition = rawPlaybackHeadPosition;
-    return rawPlaybackHeadPosition + (rawPlaybackHeadWrapCount << 32);
+    long playbackHeadPosition = rawPlaybackHeadPosition + (rawPlaybackHeadWrapCount << 32);
+    if (state == PLAYSTATE_PLAYING) {
+      if (lastAdvancingPlayheadTimeMs == C.TIME_UNSET
+          || playbackHeadPosition != lastAdvancingPlayheadPosition) {
+        lastAdvancingPlayheadPosition = playbackHeadPosition;
+        lastAdvancingPlayheadTimeMs = SystemClock.elapsedRealtime();
+      }
+    } else {
+      lastAdvancingPlayheadTimeMs = C.TIME_UNSET;
+    }
+    return playbackHeadPosition;
   }
 
   private int getAudioSWLatencies() {

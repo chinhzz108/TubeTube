@@ -77,8 +77,12 @@ public final class SabrExtractorInput implements ExtractorInput {
             // a seek, V9H5DRS0, AYTTSQJK, FVNAAYZD). This response is read from its own start.
             Log.w(TAG, "A new response before the last was disposed (a seek?): the last one's segment is dropped");
             data = null;
-            sabrStream.onNewResponse();
         }
+
+        // Every new ExtractorInput starts a fresh UMP response: always clear any leftover
+        // multiResult or incomplete partialSegments from an earlier canceled/broken response,
+        // even when dispose() ran in the adapter's finally block.
+        sabrStream.onNewResponse();
 
         this.input = input;
         position = input.getPosition();

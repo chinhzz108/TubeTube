@@ -63,6 +63,10 @@ public class ExoMediaSourceFactory {
     //private static ExoMediaSourceFactory sInstance;
     private static final int MAX_SEGMENTS_PER_LOAD = 1; // default - 1 (1-5)
     private static final int SABR_READ_TIMEOUT_MS = 4_000;
+    private static final int MOBILE_MEDIA_CONNECT_TIMEOUT_MS = 8_000;
+    private static final int MOBILE_MEDIA_WRITE_TIMEOUT_MS = 8_000;
+    private static final int MOBILE_MEDIA_READ_TIMEOUT_MS = 8_000;
+    private static volatile okhttp3.ConnectionPool sMobileMediaPool;
     private static final String USER_AGENT = DefaultHeaders.APP_USER_AGENT;
     @SuppressLint("StaticFieldLeak")
     private static final DefaultBandwidthMeter BANDWIDTH_METER = new DefaultBandwidthMeter();
@@ -317,7 +321,27 @@ public class ExoMediaSourceFactory {
      */
     private HttpDataSource.Factory buildOkHttpDataSourceFactory(DefaultBandwidthMeter bandwidthMeter, int readTimeoutMs) {
         OkHttpClient client = OkHttpManager.instance().getClient();
-        if (readTimeoutMs != client.readTimeoutMillis()) {
+        if (PlaybackBufferHooks.sUseFastMediaTimeouts) {
+            okhttp3.ConnectionPool pool = sMobileMediaPool;
+            if (pool == null) {
+                synchronized (ExoMediaSourceFactory.class) {
+                    pool = sMobileMediaPool;
+                    if (pool == null) {
+                        // Shorter 45s keep-alive prevents seeks after Flash-cache playback from
+                        // hitting carrier/Wi-Fi NAT-expired sockets and hanging for 20s+.
+                        pool = new okhttp3.ConnectionPool(8, 45, TimeUnit.SECONDS);
+                        sMobileMediaPool = pool;
+                    }
+                }
+            }
+            int effectiveReadTimeoutMs = Math.min(readTimeoutMs, MOBILE_MEDIA_READ_TIMEOUT_MS);
+            client = client.newBuilder()
+                    .connectionPool(pool)
+                    .connectTimeout(MOBILE_MEDIA_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    .writeTimeout(MOBILE_MEDIA_WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    .readTimeout(effectiveReadTimeoutMs, TimeUnit.MILLISECONDS)
+                    .build();
+        } else if (readTimeoutMs != client.readTimeoutMillis()) {
             client = client.newBuilder().readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS).build(); // shares the connection pool
         }
         OkHttpDataSourceFactory dataSourceFactory = new OkHttpDataSourceFactory(client, USER_AGENT,
@@ -345,9 +369,15 @@ public class ExoMediaSourceFactory {
      * Use built-in component for networking
      */
     private HttpDataSource.Factory buildDefaultHttpDataSourceFactory(DefaultBandwidthMeter bandwidthMeter, int readTimeoutMs) {
+        int connectTimeoutMs = (int) OkHttpManager.getConnectTimeoutMs();
+        int effectiveReadTimeoutMs = readTimeoutMs;
+        if (PlaybackBufferHooks.sUseFastMediaTimeouts) {
+            connectTimeoutMs = Math.min(connectTimeoutMs, MOBILE_MEDIA_CONNECT_TIMEOUT_MS);
+            effectiveReadTimeoutMs = Math.min(effectiveReadTimeoutMs, MOBILE_MEDIA_READ_TIMEOUT_MS);
+        }
         DefaultHttpDataSourceFactory dataSourceFactory = new DefaultHttpDataSourceFactory(
-                USER_AGENT, bandwidthMeter, (int) OkHttpManager.getConnectTimeoutMs(),
-                readTimeoutMs, true); // allowCrossProtocolRedirects = true
+                USER_AGENT, bandwidthMeter, connectTimeoutMs,
+                effectiveReadTimeoutMs, true); // allowCrossProtocolRedirects = true
 
         addCommonHeaders(dataSourceFactory); // cause troubles for some users
         return dataSourceFactory;

@@ -240,6 +240,52 @@ public class MobilePlaybackFragment extends PlaybackFragment {
 
     // Auto-hide for the Shorts overlay chrome (rail + back button).
     private final Handler mChromeHandler = new Handler();
+    private final PlaybackProgressWatchdogPolicy mProgressWatchdog = new PlaybackProgressWatchdogPolicy();
+    private static final long PROGRESS_WATCHDOG_TICK_MS = 1_000L;
+    private final Runnable mProgressWatchdogTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!isAdded() || !getLifecycle().getCurrentState()
+                    .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                return;
+            }
+            Video video = currentVideo();
+            String vid = video != null ? video.videoId : null;
+            boolean isLive = video != null && video.isLive;
+            boolean init = isEngineInitialized();
+            boolean pwr = init && getPlayWhenReady();
+            boolean playing = init && isPlaying();
+            boolean seeking = (mModernChrome != null && mModernChrome.isUserSeeking())
+                    || (mSwipe != null && mSwipe.isActive());
+            long pos = init ? getPositionMs() : -1L;
+            long dur = init ? getDurationMs() : -1L;
+            PlaybackProgressWatchdogPolicy.Action action = mProgressWatchdog.evaluate(
+                    android.os.SystemClock.elapsedRealtime(),
+                    vid,
+                    init,
+                    pwr,
+                    playing,
+                    seeking,
+                    mBackgroundAudioOnly,
+                    isLive,
+                    pos,
+                    dur);
+            if (action == PlaybackProgressWatchdogPolicy.Action.NUDGE_SEEK && pos >= 0L) {
+                android.util.Log.w("TubeTubeWatchdog",
+                        "Detected STATE_READY freeze at " + pos + "ms; issuing self-nudge seek");
+                SingleVideoDiskCache.onUserSeek(pos);
+                MobilePlaybackFragment.super.setPositionMs(pos);
+            } else if (action == PlaybackProgressWatchdogPolicy.Action.RESTART_ENGINE) {
+                android.util.Log.w("TubeTubeWatchdog",
+                        "STATE_READY freeze persisted at " + pos + "ms; restarting engine cleanly");
+                if (pos >= 0L) {
+                    SingleVideoDiskCache.onUserSeek(pos);
+                }
+                restartEngine();
+            }
+            mChromeHandler.postDelayed(this, PROGRESS_WATCHDOG_TICK_MS);
+        }
+    };
 
     // Player style (#46): Classic / Modern / Tap to pause, re-read on every resume.
     private MobilePlayerStylePrefs.Style mStyle = MobilePlayerStylePrefs.Style.CLASSIC;
@@ -438,6 +484,8 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         mChromeHandler.removeCallbacks(mDeferredBgAudioEnter);
         MobileApplication.setAppBackgroundListener(mAppBackgroundCallback);
         mNetworkResume.start();
+        mChromeHandler.removeCallbacks(mProgressWatchdogTick);
+        mChromeHandler.postDelayed(mProgressWatchdogTick, PROGRESS_WATCHDOG_TICK_MS);
         ensureAudioRouteMonitorStarted();
         exitBackgroundAudioOnlyIfVisible("onStart");
         if (mModernChrome != null) {
@@ -850,9 +898,21 @@ public class MobilePlaybackFragment extends PlaybackFragment {
                 });
                 return;
             }
+            if (isEngineInitialized() && !containsMedia() && getVideo() != null) {
+                reviveIdlePlayback();
+                return;
+            }
             mNetworkResume.onPlayRequested(); // offline hint / revive a player that died offline
         }
         super.setPlayWhenReady(play);
+    }
+
+    /** Revives a player that fell into STATE_IDLE (no loaded MediaSource) after a blip or failure. */
+    void reviveIdlePlayback() {
+        mStreamNeedsRefreshAfterIdle = false;
+        mNetworkResume.onPlayRequested();
+        MobileApplication.prepareFreshNetworkSessionAsync("idle_revive", false);
+        restartEngine();
     }
 
     @Override
@@ -1111,6 +1171,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         if (mModernChrome != null) mModernChrome.stop();
         if (mAmbientMode != null) mAmbientMode.stop();
         SingleVideoDiskCache.onPlayerForegroundChanged(false, "onStop");
+        mChromeHandler.removeCallbacks(mProgressWatchdogTick);
         mChromeHandler.removeCallbacks(mRetryVideoRestore);
         super.onStop();
         Activity act = getActivity();
@@ -1613,6 +1674,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
     @Override
     public void setVideo(Video video) {
         super.setVideo(video);
+        mProgressWatchdog.onVideoChanged(video != null ? video.videoId : null);
         mAdaptiveQuality.onVideoChanged(video != null ? video.videoId : null);
         SleepTimerController.onVideoChanged(video != null ? video.videoId : null);
         if (mHoldSpeed != null) {
@@ -2675,7 +2737,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         @Override public long getPositionMs() { return MobilePlaybackFragment.this.getPositionMs(); }
         @Override public long getDurationMs() { return MobilePlaybackFragment.this.getDurationMs(); }
         @Override public void seekTo(long positionMs) {
-            MobilePlaybackFragment.this.setPositionMs(positionMs);
+            MobilePlaybackFragment.this.seekByUser(positionMs);
         }
     };
 
@@ -2760,7 +2822,15 @@ public class MobilePlaybackFragment extends PlaybackFragment {
 
     private final HoldSpeed.Host mHoldSpeedHost = new HoldSpeed.Host() {
         @Override public float getSpeed() { return MobilePlaybackFragment.this.getSpeed(); }
-        @Override public void setSpeed(float speed) { MobilePlaybackFragment.this.setSpeed(speed); }
+        @Override public void setSpeed(float speed) {
+            boolean holding = mHoldSpeed != null && mHoldSpeed.isHolding();
+            com.liskovsoft.smartyoutubetv2.common.exoplayer.other.PlaybackBufferHooks.sTransientSpeedActive = true;
+            try {
+                MobilePlaybackFragment.this.setSpeed(speed);
+            } finally {
+                com.liskovsoft.smartyoutubetv2.common.exoplayer.other.PlaybackBufferHooks.sTransientSpeedActive = holding;
+            }
+        }
         @Override public void onHoldStarted(MotionEvent down) { cancelForPinch(down); }
     };
 
@@ -2816,6 +2886,11 @@ public class MobilePlaybackFragment extends PlaybackFragment {
      * resuming hides them and flashes the play icon, like the Shorts player.
      */
     void togglePlaybackFromTap() {
+        if (isEngineInitialized() && !containsMedia() && getVideo() != null) {
+            reviveIdlePlayback();
+            showShortsPlayPauseIcon(true);
+            return;
+        }
         boolean play = !getPlayWhenReady();
         setPlayWhenReady(play);
         if (play) {
@@ -2838,9 +2913,36 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         long target = e.getX() < loc[0] + playerView.getWidth() / 2f
                 ? Math.max(0, getPositionMs() - step)
                 : Math.min(getDurationMs(), getPositionMs() + step);
-        setPositionMs(target);
+        seekByUser(target);
         // Show the seek bar briefly so the jump is visible; it auto-hides while playing.
         tickle();
+    }
+
+    /**
+     * Unified user-initiated seek path (SeekBar, horizontal swipe, double-tap, chapters, transcript,
+     * live-edge jump): clamps away from exact VOD EOF, notifies controllers (clearing live-edge
+     * auto-snap and saving the new position for crash/restart resume), revives STATE_IDLE engines,
+     * and yields background Flash prefetchers immediately.
+     */
+    void seekByUser(long positionMs) {
+        long clamped = Math.max(0L, positionMs);
+        Video cur = currentVideo();
+        boolean isLive = cur != null && cur.isLive;
+        long duration = getDurationMs();
+        if (!isLive && duration > 2_000L && clamped >= duration - 250L) {
+            clamped = duration - 500L;
+        }
+        SingleVideoDiskCache.onUserSeek(clamped);
+        Context ctx = getContext();
+        if (ctx != null) {
+            PlaybackPresenter.instance(ctx).onSeekPositionChanged(clamped);
+        }
+        if (isEngineInitialized() && !containsMedia() && cur != null) {
+            cur.pendingPosMs = clamped;
+            reviveIdlePlayback();
+            return;
+        }
+        setPositionMs(clamped);
     }
 
     /**
@@ -4534,7 +4636,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
                 Video cur = currentVideo();
                 if (cur != null && !TextUtils.isEmpty(cur.videoId) && !cur.isLive) {
                     MobileTranscriptSheet.show(activity, cur, getPositionMs(), pos -> {
-                        setPositionMs(pos);
+                        seekByUser(pos);
                         setPlayWhenReady(true);
                     });
                 }

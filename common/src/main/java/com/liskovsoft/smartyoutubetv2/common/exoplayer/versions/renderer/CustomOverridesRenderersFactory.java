@@ -151,6 +151,10 @@ public class CustomOverridesRenderersFactory extends CustomRenderersFactoryBase 
         super.buildVideoRenderers(context, extensionRendererMode, mediaCodecSelector, drmSessionManager, playClearSamplesWithoutKeys,
                 enableDecoderFallback, eventHandler, eventListener, allowedVideoJoiningTimeMs, out);
         
+        boolean useSetOutputSurfaceWorkaround =
+                !(com.liskovsoft.smartyoutubetv2.common.exoplayer.other.PlaybackBufferHooks.sUseNativeSetOutputSurfaceOnApi23Plus
+                        && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M);
+
         if (!mPlayerTweaksData.isAmazonFrameDropFixEnabled() && !mPlayerTweaksData.isSonyFrameDropFixEnabled() && !mPlayerTweaksData.isAmlogicFixEnabled()) {
             // Improve performance a bit by eliminating some if conditions presented in tweaks.
             // But we need to obtain codec real name somehow. So use interceptor below.
@@ -159,7 +163,7 @@ public class CustomOverridesRenderersFactory extends CustomRenderersFactoryBase 
                     new DebugInfoMediaCodecVideoRenderer(context, mediaCodecSelector, allowedVideoJoiningTimeMs, drmSessionManager,
                         playClearSamplesWithoutKeys, enableDecoderFallback, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY);
 
-            videoRenderer.enableSetOutputSurfaceWorkaround(true); // Force enable?
+            videoRenderer.enableSetOutputSurfaceWorkaround(useSetOutputSurfaceWorkaround);
 
             replaceVideoRenderer(out, videoRenderer);
 
@@ -173,7 +177,7 @@ public class CustomOverridesRenderersFactory extends CustomRenderersFactoryBase 
         videoRenderer.enableFrameDropFix(mPlayerTweaksData.isAmazonFrameDropFixEnabled());
         videoRenderer.enableFrameDropSonyFix(mPlayerTweaksData.isSonyFrameDropFixEnabled());
         videoRenderer.enableAmlogicFix(mPlayerTweaksData.isAmlogicFixEnabled());
-        videoRenderer.enableSetOutputSurfaceWorkaround(true); // Force enable?
+        videoRenderer.enableSetOutputSurfaceWorkaround(useSetOutputSurfaceWorkaround);
 
         replaceVideoRenderer(out, videoRenderer);
     }

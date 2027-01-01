@@ -34,6 +34,7 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
     static final int LONG_BUFFERING_DNS_FIX = 1;
     static final int LONG_BUFFERING_SWITCH_CLIENT_SILENT = 2;
     static final int LONG_BUFFERING_SWITCH_CLIENT_TOAST = 3;
+    static final int LONG_BUFFERING_RESTART_ENGINE_SILENT = 4;
     static final int POTOKEN_ACTION_SWITCH_CLIENT_SILENT = 0;
     static final int POTOKEN_ACTION_SWITCH_CLIENT_NOW_SILENT = 1;
     static final int POTOKEN_ACTION_SWITCH_CLIENT_TOAST = 2;
@@ -127,7 +128,8 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
             // Long loading subtitles cause hangs
             disableSubtitles();
             mVideoLoaderController.reloadVideo();
-        } else if (isOfflineVideo() && !mBufferingDetector.isPlayable()) {
+        } else if (isOfflineVideo() && (!mBufferingDetector.isPlayable()
+                || getPlayerTweaksData().isNetworkErrorFixingDisabled())) {
             int requiredEngine = PlayerTweaksData.PLAYER_DATA_SOURCE_OKHTTP;
             int customDns = PlayerTweaksData.DNS_TYPE_GOOGLE;
             boolean isCustomEngineEnabled = getPlayerTweaksData().getPlayerDataSource() == requiredEngine;
@@ -163,6 +165,19 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
                 YouTubeServiceManager.instance().invalidateFormatCache();
                 YouTubeServiceManager.instance().switchNextClientNow();
                 mVideoLoaderController.reloadVideo();
+            } else if (action == LONG_BUFFERING_RESTART_ENGINE_SILENT) {
+                Log.w(TAG, "Silent engine restart + client switch after persistent mid-video/seek stall (attempt="
+                        + mStallRecoverAttempts + ")");
+                Runnable resetHook = sPoTokenResetHook;
+                if (resetHook != null) {
+                    try {
+                        resetHook.run();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                YouTubeServiceManager.instance().invalidateFormatCache();
+                YouTubeServiceManager.instance().switchNextClientNow();
+                mVideoLoaderController.restartEngine();
             } else {
                 Log.w(TAG, "Silent format reload on long buffering (attempt=" + mStallRecoverAttempts + ")");
                 YouTubeServiceManager.instance().invalidateFormatCache();
@@ -175,11 +190,12 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
     }
 
     /**
-     * Decides recovery strategy when an offline/VOD video hits long buffering before playback begins.
+     * Decides recovery strategy when an offline/VOD video hits long buffering.
      * When network-error auto-fixing is disabled (TubeTube phone default), never shows the scary
-     * "Fixing stalled client..." toast or immediately thrashes YouTube clients on slow seeks/resumes:
-     * first tries a clean format reload, and only silently switches client once if start at 0 ms
-     * genuinely stalls twice in a row.
+     * "Fixing stalled client..." toast: attempt 0 does a clean silent format reload, attempt 1
+     * silently switches client (and restarts ExoPlayer for mid-video/post-seek stalls to recover
+     * wedged MediaCodec/AudioTrack/SABR sessions), attempt 2 performs one more silent engine
+     * restart, and attempt 3+ falls back to reload-only to prevent client thrashing.
      */
     static int decideLongBufferingAction(
             long positionMs,
@@ -187,8 +203,13 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
             boolean isNetworkErrorFixingDisabled,
             int stallRecoverAttempts) {
         if (isNetworkErrorFixingDisabled) {
-            if (positionMs == 0 && stallRecoverAttempts == 1) {
-                return LONG_BUFFERING_SWITCH_CLIENT_SILENT;
+            if (stallRecoverAttempts == 1) {
+                return positionMs == 0
+                        ? LONG_BUFFERING_SWITCH_CLIENT_SILENT
+                        : LONG_BUFFERING_RESTART_ENGINE_SILENT;
+            }
+            if (stallRecoverAttempts == 2) {
+                return LONG_BUFFERING_RESTART_ENGINE_SILENT;
             }
             return LONG_BUFFERING_RELOAD_ONLY;
         }

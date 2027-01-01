@@ -522,6 +522,14 @@ public class MobileApplication extends MainApplication {
         // exclusive call audio-focus lock or disrupting the call stream.
         AudioFocusManager.setAllowPlaybackDuringCall(true);
 
+        // Phone seek/stall hardening hooks (keep TV defaults untouched in common/).
+        com.liskovsoft.smartyoutubetv2.common.exoplayer.other.PlaybackBufferHooks.sUseFastMediaTimeouts = true;
+        com.liskovsoft.smartyoutubetv2.common.exoplayer.other.PlaybackBufferHooks.sDisableClosestSyncForTextureView = true;
+        com.liskovsoft.smartyoutubetv2.common.exoplayer.other.PlaybackBufferHooks.sUseNativeSetOutputSurfaceOnApi23Plus = true;
+        com.liskovsoft.smartyoutubetv2.common.exoplayer.other.PlaybackBufferHooks.sSeekListener =
+                com.liskovsoft.smartyoutubetv2.mobile.ui.playback.SingleVideoDiskCache::onUserSeek;
+        com.liskovsoft.smartyoutubetv2.common.misc.BufferingDetector.setBufferingDurationMs(12_000L);
+
         // Must run before the *Once() defaults below: it tells a fresh install from an existing
         // one by whether those one-time flags have been written yet.
         choosePlayerStyleOnce();

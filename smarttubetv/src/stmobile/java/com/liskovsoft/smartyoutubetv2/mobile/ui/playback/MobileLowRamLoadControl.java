@@ -212,6 +212,14 @@ public final class MobileLowRamLoadControl extends DefaultLoadControl {
     public boolean shouldContinueLoading(long bufferedDurationUs, float playbackSpeed) {
         sLastRamBufferedMs = bufferedDurationUs > 0L ? C.usToMs(bufferedDurationUs) : 0L;
         long totalAllocated = getAllocator().getTotalBytesAllocated();
+        long hardOomCeilingBytes = mHasAtLeast4GbRam ? 160L * 1024L * 1024L : 112L * 1024L * 1024L;
+        if (bufferedDurationUs <= C.msToUs(500L) && totalAllocated < hardOomCeilingBytes) {
+            // Post-seek starvation deadlock breaker: if a high-bitrate video chunk (1440p60/4K60)
+            // already pushed allocator bytes to/above computeEmergencyCapBytes() while its
+            // companion audio/video track is still at 0..500ms, always allow loading the starved
+            // track up to a generous OOM ceiling so shouldStartPlayback() cannot deadlock forever.
+            return true;
+        }
         long criticalRunwayUs = computeCriticalRunwayUs(playbackSpeed, mIsLowBufferMode);
         if (bufferedDurationUs < criticalRunwayUs) {
             // Below critical runway (<4s VOD / <1.5s live): NEVER deadlock audio/video waiting for

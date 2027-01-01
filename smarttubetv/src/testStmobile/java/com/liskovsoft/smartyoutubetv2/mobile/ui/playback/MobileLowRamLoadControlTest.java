@@ -78,16 +78,26 @@ public class MobileLowRamLoadControlTest {
         assertFalse(loadControl.shouldStartPlayback(0L, 1.0f, true));
         assertFalse(loadControl.shouldStartPlayback(C.msToUs(200L), 1.0f, true));
 
-        // Hard 72 MB OOM emergency ceiling stops even critical loading.
+        // At 72 MB emergency cap: stops normal critical runway loading (>500ms) to cap RAM,
+        // while still breaking 0..500ms post-seek starvation deadlocks (companion track at 0ms)
+        // so shouldContinueLoading() and shouldStartPlayback() can NEVER both return false!
         List<Allocation> emergency = allocateBytes(allocator, 24 * 1024 * 1024);
         assertTrue(allocator.getTotalBytesAllocated() >= 72 * 1024 * 1024);
-        assertFalse(loadControl.shouldContinueLoading(0L, 1.0f));
+        assertFalse(loadControl.shouldContinueLoading(C.msToUs(2_000L), 1.0f));
+        assertTrue(loadControl.shouldContinueLoading(0L, 1.0f));
+        assertTrue(loadControl.shouldContinueLoading(C.msToUs(500L), 1.0f));
         assertFalse(loadControl.shouldStartPlayback(0L, 1.0f, true));
         assertTrue(loadControl.shouldStartPlayback(C.msToUs(100L), 1.0f, true));
+
+        // Hard 160 MB OOM ceiling stops even 0ms starvation loading.
+        List<Allocation> hardOom = allocateBytes(allocator, 88 * 1024 * 1024);
+        assertTrue(allocator.getTotalBytesAllocated() >= 160 * 1024 * 1024);
+        assertFalse(loadControl.shouldContinueLoading(0L, 1.0f));
 
         allocator.release(held.toArray(new Allocation[0]));
         allocator.release(extra.toArray(new Allocation[0]));
         allocator.release(emergency.toArray(new Allocation[0]));
+        allocator.release(hardOom.toArray(new Allocation[0]));
         loadControl.onReleased();
         assertEquals(0L, MobileLowRamLoadControl.getLastRamBufferedMs());
     }

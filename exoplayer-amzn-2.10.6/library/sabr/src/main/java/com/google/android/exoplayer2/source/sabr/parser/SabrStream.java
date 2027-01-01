@@ -105,7 +105,7 @@ public class SabrStream {
     private int sqMismatchForwardCount;
     private int sqMismatchBacktrackCount;
     private boolean receivedNewSegments;
-    private String url;
+    private volatile String url;
     private List<? extends  SabrPart> multiResult = null;
     private int segmentItag = -1;
     private long segmentSequenceNumber = -1;
@@ -335,11 +335,29 @@ public class SabrStream {
     }
 
     /**
-     * Another response is read before the last one was read to its end (a seek cancelled its chunk, see SabrExtractorInput#init): the
-     * parts parsed from the last one and not taken yet aren't this one's
+     * Another response is read (e.g., after a seek cancelled the previous chunk): any unconsumed
+     * multi-parts or partial segment headers from the prior response cannot belong to this one.
      */
     public void onNewResponse() {
         multiResult = null;
+        processor.clearPartialSegments();
+    }
+
+    /**
+     * Copies session-level state (redirected URL, protection status, playback cookie, SABR contexts)
+     * from a previous stream when replacing it on a track/quality switch, without sharing mutable
+     * per-stream parser state.
+     */
+    public void copySessionStateFrom(@Nullable SabrStream previous) {
+        if (previous == null) {
+            return;
+        }
+        String prevUrl = previous.getUrl();
+        if (prevUrl != null && !prevUrl.isEmpty() && acceptsUrl(prevUrl)) {
+            this.url = prevUrl;
+        }
+        this.protectionStatus = previous.protectionStatus;
+        this.processor.copySessionStateFrom(previous.processor);
     }
 
     /**

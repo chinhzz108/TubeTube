@@ -1792,7 +1792,9 @@ public final class TubeTubeRustBridge {
         String mime = findUrlParamJava(uri, "mime");
         boolean isAudio = (mime != null && (mime.startsWith("audio%2F") || mime.startsWith("audio%2f") || mime.startsWith("audio/")))
                 || isKnownAudioItagJava(itag);
-        return new long[]{itag > 0 ? 1L : 0L, itag, clen, durMs, isAudio ? 1L : 0L};
+        String range = findUrlParamJava(uri, "range");
+        boolean hasExplicitRange = range != null && !range.isEmpty();
+        return new long[]{(itag > 0 && !hasExplicitRange) ? 1L : 0L, itag, clen, durMs, isAudio ? 1L : 0L};
     }
 
     static String canonicalStreamCacheKeyJava(String videoId, String uri) {
@@ -1802,11 +1804,8 @@ public final class TubeTubeRustBridge {
             String xtagsSuffix = (xtags != null && !xtags.isEmpty())
                     ? ("_x_" + String.format(Locale.US, "%016x", fnv1a64Java(xtags)))
                     : "";
-            String range = findUrlParamJava(uri, "range");
-            if (range != null && !range.isEmpty()) {
-                return "v_" + videoId + "_i_" + p[1] + xtagsSuffix + "_r_" + range;
-            }
-            return "v_" + videoId + "_i_" + p[1] + xtagsSuffix;
+            String clenSuffix = p[2] > 0L ? ("_c_" + p[2]) : "";
+            return "v_" + videoId + "_i_" + p[1] + xtagsSuffix + clenSuffix;
         }
         long h = fnv1a64Java(uri != null ? uri : "");
         String hex = String.format(Locale.US, "%016x", h);

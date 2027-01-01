@@ -312,8 +312,20 @@ public class SabrManifest implements FilterableManifest<SabrManifest> {
             return sabrStream;
         }
 
+        return createFreshSabrStream(trackType);
+    }
+
+    /**
+     * Creates a fresh {@link SabrStream} for {@code trackType} so a new {@code DefaultSabrChunkSource}
+     * (e.g., on ABR quality switch or foreground return) never shares mutable parser maps
+     * ({@code partialSegments}, {@code selectedFormats}, {@code initializedFormats}) with an older
+     * stream whose loader is still cancelling asynchronously, while preserving session-level state
+     * (redirected URL, playback cookie, SABR contexts, protection status).
+     */
+    public synchronized SabrStream createFreshSabrStream(int trackType) {
+        SabrStream previous = sabrStreams.get(trackType);
         boolean isLive = isLive();
-        sabrStream = new SabrStream(
+        SabrStream sabrStream = new SabrStream(
                 cdnSelector.getCurrentUrl(),
                 videoPlaybackUstreamerConfig,
                 clientInfo,
@@ -327,6 +339,10 @@ public class SabrManifest implements FilterableManifest<SabrManifest> {
         );
         // The server's media headers of a live stream have no duration: estimated from the target (see SabrProcessor)
         sabrStream.setLive(isLive);
+
+        if (previous != null) {
+            sabrStream.copySessionStateFrom(previous);
+        }
 
         sabrStreams.put(trackType, sabrStream);
 
@@ -658,7 +674,7 @@ public class SabrManifest implements FilterableManifest<SabrManifest> {
 
         ClientAbrState clientAbrState = clientAbrStateBuilder.build();
 
-        Pair<List<BufferedRange>, FormatId> bufferRanges = addBufferingInfoToAbrRequest(trackType, lastSegment);
+        Pair<List<BufferedRange>, FormatId> bufferRanges = addBufferingInfoToAbrRequest(trackType, lastSegment, isInit);
 
         List<FormatId> selectedFormats = createSelectedFormatIds(trackType);
 
@@ -762,7 +778,8 @@ public class SabrManifest implements FilterableManifest<SabrManifest> {
      *
      * @return The format to discard (if any) - typically formats that are active but not currently requested.
      */
-    private Pair<List<BufferedRange>, FormatId> addBufferingInfoToAbrRequest(int trackType, @Nullable MediaHeader lastSegment) {
+    private Pair<List<BufferedRange>, FormatId> addBufferingInfoToAbrRequest(
+            int trackType, @Nullable MediaHeader lastSegment, boolean isInit) {
         SabrStream activeStream = sabrStreams.get(trackType);
 
         if (activeStream == null) {
@@ -787,7 +804,13 @@ public class SabrManifest implements FilterableManifest<SabrManifest> {
             boolean shouldDiscard = currentFormatKey != activeFormatKey;
             MediaHeader initializedFormat = !shouldDiscard && lastSegment != null ? lastSegment : getInitializedFormat(activeFormatKey);
 
-            BufferedRange bufferedRange = shouldDiscard ? createFullBufferRange(activeFormat) : createPartialBufferRange(initializedFormat);
+            // When requesting an init segment (isInit == true), never advertise a partial
+            // BufferedRange for the target track: stale initializedFormat state from an earlier
+            // selection (e.g., quality switch A -> B -> A) would cause YouTube to omit the init
+            // segment, leaving extractorWrapper.sampleFormats null in an infinite init loop.
+            BufferedRange bufferedRange = shouldDiscard
+                    ? createFullBufferRange(activeFormat)
+                    : (isInit ? null : createPartialBufferRange(initializedFormat));
 
             if (bufferedRange != null) {
                 bufferedRanges.add(bufferedRange);
@@ -858,6 +881,14 @@ public class SabrManifest implements FilterableManifest<SabrManifest> {
      */
     private BufferedRange createPartialBufferRange(MediaHeader initializedFormat) {
         if (initializedFormat == null) {
+            return null;
+        }
+        // SabrProcessor.reset(iTag) writes sentinel startMs=-1 / sequenceNumber=0 after a seek.
+        // Never serialize that sentinel as a valid BufferedRange(seq=0, durationMs=stale).
+        if (initializedFormat.hasStartMs() && initializedFormat.getStartMs() < 0) {
+            return null;
+        }
+        if (initializedFormat.hasSequenceNumber() && initializedFormat.getSequenceNumber() <= 0) {
             return null;
         }
 

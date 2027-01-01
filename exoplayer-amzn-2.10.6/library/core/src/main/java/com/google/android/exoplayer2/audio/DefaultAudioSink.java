@@ -573,13 +573,29 @@ public final class DefaultAudioSink implements AudioSink {
     }
   }
 
+  private static final long MOBILE_RELEASE_WAIT_TIMEOUT_MS = 1_500L;
+  private static final java.util.concurrent.ExecutorService AUDIO_TRACK_RELEASE_EXECUTOR =
+      java.util.concurrent.Executors.newFixedThreadPool(
+          2,
+          r -> {
+            Thread t = new Thread(r, "ExoPlayer:AudioTrackRelease");
+            t.setDaemon(true);
+            return t;
+          });
+
   private void initialize(long presentationTimeUs) throws InitializationException {
     // If we're asynchronously releasing a previous audio track then we block until it has been
     // released. This guarantees that we cannot end up in a state where we have multiple audio
-    // track instances. Without this guarantee it would be possible, in extreme cases, to exhaust
-    // the shared memory that's available for audio track buffers. This would in turn cause the
-    // initialization of the audio track to fail.
-    releasingConditionVariable.block();
+    // track instances. On mobile, bound the wait so a stalled OEM AudioFlinger binder call never
+    // permanently deadlocks ExoPlayer's playback thread (or triggers UI ANR on player.release()).
+    if (isMobileAudioHardeningEnabled()) {
+      if (!releasingConditionVariable.block(MOBILE_RELEASE_WAIT_TIMEOUT_MS)) {
+        Log.w(TAG, "Timed out waiting for previous AudioTrack release after "
+            + MOBILE_RELEASE_WAIT_TIMEOUT_MS + " ms; continuing initialization");
+      }
+    } else {
+      releasingConditionVariable.block();
+    }
 
     audioTrack =
         Assertions.checkNotNull(configuration)
@@ -1113,19 +1129,18 @@ public final class DefaultAudioSink implements AudioSink {
       }
       audioTrackPositionTracker.reset();
       releasingConditionVariable.close();
-      new Thread() {
-        @Override
-        public void run() {
-          try {
-            log.i("audioTrack.flush");
-            toRelease.flush();
-            log.i("audioTrack.release");
-            toRelease.release();
-          } finally {
-            releasingConditionVariable.open();
-          }
+      AUDIO_TRACK_RELEASE_EXECUTOR.execute(() -> {
+        try {
+          log.i("audioTrack.flush");
+          toRelease.flush();
+          log.i("audioTrack.release");
+          toRelease.release();
+        } catch (Throwable t) {
+          Log.w(TAG, "Ignoring AudioTrack release failure", t);
+        } finally {
+          releasingConditionVariable.open();
         }
-      }.start();
+      });
     }
   }
 
@@ -1155,13 +1170,14 @@ public final class DefaultAudioSink implements AudioSink {
     // AudioTrack.release can take some time, so we call it on a background thread.
     final AudioTrack toRelease = keepSessionIdAudioTrack;
     keepSessionIdAudioTrack = null;
-    new Thread() {
-      @Override
-      public void run() {
+    AUDIO_TRACK_RELEASE_EXECUTOR.execute(() -> {
+      try {
         log.i("audioTrack.release");
         toRelease.release();
+      } catch (Throwable t) {
+        Log.w(TAG, "Ignoring keepSessionIdAudioTrack release failure", t);
       }
-    }.start();
+    });
   }
 
   private void applyPlaybackParameters(

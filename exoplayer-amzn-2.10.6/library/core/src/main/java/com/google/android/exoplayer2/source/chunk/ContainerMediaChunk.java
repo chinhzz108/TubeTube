@@ -118,6 +118,14 @@ public class ContainerMediaChunk extends BaseMediaChunk {
     if (loadCanceled) {
       return;
     }
+    // HTTP POST (e.g., SABR) and sabr-cache:// UMP streams cannot resume from an arbitrary byte
+    // offset: sending Range on POST causes the server to return 200 OK from byte 0 while OkHttp
+    // skips nextLoadPosition bytes into the middle of a UMP frame. Always restart from byte 0.
+    if (nextLoadPosition != 0
+        && (dataSpec.httpMethod == DataSpec.HTTP_METHOD_POST
+            || (dataSpec.uri != null && "sabr-cache".equals(dataSpec.uri.getScheme())))) {
+      nextLoadPosition = 0;
+    }
     DataSpec loadDataSpec = dataSpec.subrange(nextLoadPosition);
     try {
       // Create and open the input.

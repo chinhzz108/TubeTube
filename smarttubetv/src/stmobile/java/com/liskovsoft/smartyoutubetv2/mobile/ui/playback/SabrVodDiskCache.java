@@ -27,6 +27,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -97,7 +98,8 @@ final class SabrVodDiskCache implements SabrVodDiskCacheHook {
     private static final ExecutorService sWorkerExec = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(() -> {
             try {
-                Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
+                // Use LESS_FAVORABLE instead of BACKGROUND to avoid priority inversion on seeks.
+                Process.setThreadPriority(Process.THREAD_PRIORITY_LESS_FAVORABLE);
             } catch (Throwable ignored) {
             }
             r.run();
@@ -417,16 +419,21 @@ final class SabrVodDiskCache implements SabrVodDiskCacheHook {
                 }
                 // 2. Time-range lookup (works for BOTH forward/backward seeks AND sequential playback!).
                 if (hit == null && targetTimeMs >= 0L) {
+                    // On seeks, never match a chunk starting noticeably AFTER targetTimeMs (would
+                    // skip the requested keyframe and stall video/audio sync); allow tiny 50ms jitter.
+                    long startToleranceMs = isSeek ? 50L : 500L;
                     for (int i = 0; i < tc.chunks.size(); i++) {
                         CachedChunk c = tc.chunks.get(i);
                         if (c.itag == itag && c.xtags.equals(safeXtags)
-                                && targetTimeMs >= c.startMs - 500L && targetTimeMs < c.endMs - 250L) {
+                                && c.startMs <= targetTimeMs + startToleranceMs
+                                && targetTimeMs < c.endMs - 250L) {
                             hit = c;
                             break;
                         }
                     }
-                    // Seam fallback: if targetTimeMs landed in the last 250ms of chunk N, match chunk N+1!
-                    if (hit == null) {
+                    // Seam fallback (sequential playback only): if targetTimeMs landed in the last
+                    // 250ms of chunk N, match chunk N+1 cleanly.
+                    if (hit == null && !isSeek) {
                         for (int i = 0; i < tc.chunks.size(); i++) {
                             CachedChunk c = tc.chunks.get(i);
                             if (c.itag == itag && c.xtags.equals(safeXtags)
@@ -468,6 +475,13 @@ final class SabrVodDiskCache implements SabrVodDiskCacheHook {
                         hit.file.getAbsolutePath(), itag, sliceTargetMs, minSeq, MAX_REPLAY_WINDOW_MS);
                 if (planned != null && planned.length >= 2 && (planned.length & 1) == 0) {
                     seekRanges = planned;
+                } else if (needsSeekLeadSkip) {
+                    // Do not replay a huge unsliced leading prefix when seek slicing fails; fall
+                    // back cleanly to network for an exact keyframe-aligned seek response.
+                    if (trackType == C.TRACK_TYPE_VIDEO) {
+                        cancelImmediate("sabr_seek_slice_fallback:" + (targetTimeMs / 1000L) + "s");
+                    }
+                    return null;
                 }
             }
             // Pin the inode immediately via an open FileInputStream so even if cleanup unlinks
@@ -1370,32 +1384,47 @@ final class SabrVodDiskCache implements SabrVodDiskCacheHook {
 
         @Override
         public int read(byte[] buffer, int offset, int readLength) throws IOException {
+            if (mCanceled) {
+                throw new InterruptedIOException("Cached SABR stream canceled");
+            }
             FileInputStream fis = mFis;
-            if (fis == null || mCanceled) {
+            if (fis == null) {
+                if (mCanceled) {
+                    throw new InterruptedIOException("Cached SABR stream canceled");
+                }
                 return C.RESULT_END_OF_INPUT;
             }
             if (readLength == 0) {
                 return 0;
             }
-            if (mRanges != null) {
-                while (mRangeRem <= 0L) {
-                    mRangeIdx += 2;
-                    if (mRangeIdx >= mRanges.length) {
+            try {
+                if (mRanges != null) {
+                    while (mRangeRem <= 0L) {
+                        mRangeIdx += 2;
+                        if (mRangeIdx >= mRanges.length) {
+                            return C.RESULT_END_OF_INPUT;
+                        }
+                        fis.getChannel().position(mRanges[mRangeIdx]);
+                        mRangeRem = mRanges[mRangeIdx + 1];
+                    }
+                    int toRead = (int) Math.min((long) readLength, mRangeRem);
+                    int n = fis.read(buffer, offset, toRead);
+                    if (n <= 0) {
                         return C.RESULT_END_OF_INPUT;
                     }
-                    fis.getChannel().position(mRanges[mRangeIdx]);
-                    mRangeRem = mRanges[mRangeIdx + 1];
+                    mRangeRem -= n;
+                    return n;
                 }
-                int toRead = (int) Math.min((long) readLength, mRangeRem);
-                int n = fis.read(buffer, offset, toRead);
-                if (n <= 0) {
-                    return C.RESULT_END_OF_INPUT;
+                int n = fis.read(buffer, offset, readLength);
+                return n == -1 ? C.RESULT_END_OF_INPUT : n;
+            } catch (IOException e) {
+                if (mCanceled) {
+                    InterruptedIOException canceled = new InterruptedIOException("Cached SABR stream canceled");
+                    canceled.initCause(e);
+                    throw canceled;
                 }
-                mRangeRem -= n;
-                return n;
+                throw e;
             }
-            int n = fis.read(buffer, offset, readLength);
-            return n == -1 ? C.RESULT_END_OF_INPUT : n;
         }
 
         @Override

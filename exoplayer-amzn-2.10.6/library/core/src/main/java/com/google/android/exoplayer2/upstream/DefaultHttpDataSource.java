@@ -52,7 +52,15 @@ import java.util.regex.Pattern;
  * #DefaultHttpDataSource(String, Predicate, TransferListener, int, int, boolean,
  * RequestProperties)} constructor and passing {@code true} as the second last argument.
  */
-public class DefaultHttpDataSource extends BaseDataSource implements HttpDataSource {
+public class DefaultHttpDataSource extends BaseDataSource implements HttpDataSource, CancelableDataSource {
+
+  private static final java.util.concurrent.ExecutorService CANCEL_EXECUTOR =
+      java.util.concurrent.Executors.newSingleThreadExecutor(
+          r -> {
+            Thread t = new Thread(r, "ExoPlayer:HttpCancel");
+            t.setDaemon(true);
+            return t;
+          });
 
   /**
    * The default connection timeout, in milliseconds.
@@ -81,7 +89,7 @@ public class DefaultHttpDataSource extends BaseDataSource implements HttpDataSou
   private final RequestProperties requestProperties;
 
   private @Nullable DataSpec dataSpec;
-  private @Nullable HttpURLConnection connection;
+  private volatile @Nullable HttpURLConnection connection;
   private @Nullable InputStream inputStream;
   private boolean opened;
   private int responseCode;
@@ -770,6 +778,20 @@ public class DefaultHttpDataSource extends BaseDataSource implements HttpDataSou
     }
   }
 
+
+  @Override
+  public void cancel() {
+    final HttpURLConnection conn = connection;
+    if (conn != null) {
+      CANCEL_EXECUTOR.execute(() -> {
+        try {
+          conn.disconnect();
+        } catch (Exception ignored) {
+          // Best-effort abort of blocked socket I/O on seek/cancel.
+        }
+      });
+    }
+  }
 
   /**
    * Closes the current connection quietly, if there is one.

@@ -397,7 +397,8 @@ public class VideoStateController extends BasePlayerController {
 
     @Override
     public void onSpeedChanged(float speed) {
-        if (getVideo() == null) {
+        if (getVideo() == null
+                || com.liskovsoft.smartyoutubetv2.common.exoplayer.other.PlaybackBufferHooks.sTransientSpeedActive) {
             return;
         }
 
@@ -866,6 +867,8 @@ public class VideoStateController extends BasePlayerController {
         }
     }
 
+    private long mLastLiveEndSeekMs;
+
     private void restoreSpeedAndPositionIfNeeded() {
         if (getPlayer() == null || getVideo() == null) {
             return;
@@ -875,12 +878,19 @@ public class VideoStateController extends BasePlayerController {
 
         boolean liveEnd = isLiveEnd();
 
-        // Position
+        // Position (cooldown avoids rapid live-edge seek-buffer-seek oscillation)
         if (liveEnd) {
-            getPlayer().setPositionMs(getPlayer().getDurationMs() - getLiveBufferMs());
+            long now = System.currentTimeMillis();
+            if (now - mLastLiveEndSeekMs >= 5_000L) {
+                mLastLiveEndSeekMs = now;
+                getPlayer().setPositionMs(getPlayer().getDurationMs() - getLiveBufferMs());
+            }
         }
 
-        // Speed
+        // Speed (do not fight temporary press-and-hold 2x speed while active)
+        if (com.liskovsoft.smartyoutubetv2.common.exoplayer.other.PlaybackBufferHooks.sTransientSpeedActive) {
+            return;
+        }
         if (liveEnd || isMusicVideo()) {
             getPlayer().setSpeed(1.0f);
         } else {

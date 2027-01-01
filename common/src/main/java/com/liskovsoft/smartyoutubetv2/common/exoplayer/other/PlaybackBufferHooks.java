@@ -30,6 +30,10 @@ public final class PlaybackBufferHooks {
         void onPlayerReleased();
     }
 
+    public interface SeekListener {
+        void onExoSeek(long positionMs);
+    }
+
     @Nullable
     public static volatile LoadControlFactory sLoadControlFactory;
 
@@ -38,6 +42,21 @@ public final class PlaybackBufferHooks {
 
     @Nullable
     public static volatile MediaSourceListener sMediaSourceListener;
+
+    @Nullable
+    public static volatile SeekListener sSeekListener;
+
+    /** True while phone HoldSpeed (press-and-hold 2x) is active; suppresses PlayerData persistence and onBuffering speed resets. */
+    public static volatile boolean sTransientSpeedActive = false;
+
+    /** Opt-in mobile media timeouts & shorter NAT-safe idle socket keep-alive (TV default: false). */
+    public static volatile boolean sUseFastMediaTimeouts = false;
+
+    /** Opt-in mobile exact seek parameters with TextureView instead of CLOSEST_SYNC (TV default: false). */
+    public static volatile boolean sDisableClosestSyncForTextureView = false;
+
+    /** Opt-in mobile native MediaCodec.setOutputSurface() on API 23+ instead of full codec recreation (TV default: false). */
+    public static volatile boolean sUseNativeSetOutputSurfaceOnApi23Plus = false;
 
     private PlaybackBufferHooks() {}
 }

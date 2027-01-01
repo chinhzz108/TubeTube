@@ -88,6 +88,8 @@ import java.lang.annotation.RetentionPolicy;
   private @State int state;
   private long initializeSystemTimeUs;
   private long timestampStallStartUs;
+  private long cumulativeNonAdvancingStartUs = C.TIME_UNSET;
+  private long lastObservedFramePosition = C.POSITION_UNSET;
   private long sampleIntervalUs;
   private long lastTimestampSampleTimeUs;
   private long initialTimestampPositionFrames;
@@ -136,7 +138,18 @@ import java.lang.annotation.RetentionPolicy;
           if (audioTimestamp.getTimestampSystemTimeUs() >= initializeSystemTimeUs
                   || applyDolbyPassthroughQuirk) {// AMZN_CHANGE_ONELINE
             // We have an initial timestamp, but don't know if it's advancing yet.
-            initialTimestampPositionFrames = audioTimestamp.getTimestampPositionFrames();
+            long pos = audioTimestamp.getTimestampPositionFrames();
+            initialTimestampPositionFrames = pos;
+            if (lastObservedFramePosition != C.POSITION_UNSET && pos <= lastObservedFramePosition) {
+              if (cumulativeNonAdvancingStartUs != C.TIME_UNSET
+                  && systemTimeUs - cumulativeNonAdvancingStartUs > STALLED_TIMESTAMP_TIMEOUT_US) {
+                updateState(STATE_NO_TIMESTAMP);
+                break;
+              }
+            } else {
+              lastObservedFramePosition = pos;
+              cumulativeNonAdvancingStartUs = systemTimeUs;
+            }
             updateState(STATE_TIMESTAMP);
           } else {
             // Drop the timestamp, as it was sampled before the last reset.
@@ -154,13 +167,22 @@ import java.lang.annotation.RetentionPolicy;
         if (updatedTimestamp) {
           long timestampPositionFrames = audioTimestamp.getTimestampPositionFrames();
           if (timestampPositionFrames > initialTimestampPositionFrames) {
+            lastObservedFramePosition = timestampPositionFrames;
+            cumulativeNonAdvancingStartUs = C.TIME_UNSET;
             updateState(STATE_TIMESTAMP_ADVANCING);
-          } else if (systemTimeUs - timestampStallStartUs > STALLED_TIMESTAMP_TIMEOUT_US) {
+          } else if (systemTimeUs - timestampStallStartUs > STALLED_TIMESTAMP_TIMEOUT_US
+              || (cumulativeNonAdvancingStartUs != C.TIME_UNSET
+                  && systemTimeUs - cumulativeNonAdvancingStartUs > STALLED_TIMESTAMP_TIMEOUT_US)) {
             // Broken AudioTrack HAL keeps returning a frozen framePosition; fall back cleanly.
             updateState(STATE_NO_TIMESTAMP);
           }
         } else {
-          reset();
+          // Keep cumulativeNonAdvancingStartUs across transient getTimestamp()==false bounces
+          // so an oscillating broken HAL still hits STALLED_TIMESTAMP_TIMEOUT_US.
+          if (cumulativeNonAdvancingStartUs == C.TIME_UNSET) {
+            cumulativeNonAdvancingStartUs = timestampStallStartUs;
+          }
+          updateState(STATE_INITIALIZING);
         }
         break;
       case STATE_TIMESTAMP_ADVANCING:
@@ -224,6 +246,8 @@ import java.lang.annotation.RetentionPolicy;
 
   /** Resets polling. Should be called whenever the audio track is paused or resumed. */
   public void reset() {
+    cumulativeNonAdvancingStartUs = C.TIME_UNSET;
+    lastObservedFramePosition = C.POSITION_UNSET;
     if (audioTimestamp != null) {
       updateState(STATE_INITIALIZING);
     }

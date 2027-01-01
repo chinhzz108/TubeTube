@@ -3,6 +3,7 @@ package com.google.android.exoplayer2.source.sabr.parser.adapter;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -13,6 +14,7 @@ import android.net.Uri;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
+import com.google.android.exoplayer2.ParserException;
 import com.google.android.exoplayer2.extractor.Extractor;
 import com.google.android.exoplayer2.extractor.ExtractorInput;
 import com.google.android.exoplayer2.extractor.ExtractorOutput;
@@ -24,10 +26,12 @@ import com.google.android.exoplayer2.source.sabr.protos.videostreaming.StreamerC
 import com.google.android.exoplayer2.testutil.FakeExtractorInput;
 import com.google.android.exoplayer2.upstream.DataSpec;
 import com.google.android.exoplayer2.upstream.HttpDataSource.HttpDataSourceException;
+import com.google.android.exoplayer2.upstream.HttpDataSource.InvalidResponseCodeException;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
+import java.util.Collections;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -59,12 +63,33 @@ public class SabrMatroskaAdapterTest {
     }
 
     @Test
-    public void doesNotReportACanceledRead() throws Exception {
+    public void propagatesACanceledReadAndDoesNotReportConnectionError() throws Exception {
         HttpDataSourceException error = new HttpDataSourceException(
                 new InterruptedIOException("interrupted"), DATA_SPEC, HttpDataSourceException.TYPE_READ);
 
-        assertEquals(Extractor.RESULT_END_OF_INPUT, adapter.read(failingInput(error), new PositionHolder()));
-        assertNull(sabrStream.pollResponseError());
+        assertReadFails(error);
+    }
+
+    @Test
+    public void propagatesAnAnswerOfTheServer() throws Exception {
+        InvalidResponseCodeException error = new InvalidResponseCodeException(
+                403, Collections.emptyMap(), DATA_SPEC);
+
+        assertReadFails(error);
+    }
+
+    @Test
+    public void propagatesAParserError() throws Exception {
+        assertReadFails(new ParserException("broken webm part"));
+    }
+
+    @Test
+    public void propagatesErrorsWhenReplayingCache() throws Exception {
+        sabrStream.setReplayingCache(true);
+        HttpDataSourceException error = new HttpDataSourceException(
+                new SocketTimeoutException("cache io"), DATA_SPEC, HttpDataSourceException.TYPE_READ);
+
+        assertReadFails(error);
     }
 
     /**
@@ -74,6 +99,17 @@ public class SabrMatroskaAdapterTest {
     @Test(expected = SabrProtocolError.class)
     public void propagatesASabrError() throws Exception {
         adapter.read(new FakeExtractorInput.Builder().setData(SabrExtractorInputTest.sabrErrorResponse()).build(), new PositionHolder());
+    }
+
+    private void assertReadFails(IOException error) throws Exception {
+        try {
+            adapter.read(failingInput(error), new PositionHolder());
+            fail();
+        } catch (IllegalStateException e) {
+            assertSame(error, e.getCause()); // see UMPDecoder
+        }
+
+        assertNull(sabrStream.pollResponseError());
     }
 
     private static ExtractorInput failingInput(IOException error) throws Exception {

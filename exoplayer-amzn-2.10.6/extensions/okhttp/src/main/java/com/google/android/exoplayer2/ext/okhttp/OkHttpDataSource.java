@@ -63,6 +63,7 @@ public class OkHttpDataSource extends BaseDataSource implements HttpDataSource, 
   private final @Nullable CacheControl cacheControl;
   private final @Nullable RequestProperties defaultRequestProperties;
 
+  private final Object callLock = new Object();
   private @Nullable DataSpec dataSpec;
   private volatile @Nullable Call activeCall;
   private @Nullable Response response;
@@ -172,11 +173,17 @@ public class OkHttpDataSource extends BaseDataSource implements HttpDataSource, 
 
     Request request = makeRequest(dataSpec);
     Call call = callFactory.newCall(request);
-    activeCall = call;
-    if (Thread.currentThread().isInterrupted()) {
+    boolean alreadyInterrupted;
+    synchronized (callLock) {
+      activeCall = call;
+      alreadyInterrupted = Thread.currentThread().isInterrupted();
+    }
+    if (alreadyInterrupted) {
       call.cancel();
-      if (activeCall == call) {
-        activeCall = null;
+      synchronized (callLock) {
+        if (activeCall == call) {
+          activeCall = null;
+        }
       }
       throw new HttpDataSourceException(
           "Canceled before open: " + dataSpec.uri,
@@ -192,8 +199,10 @@ public class OkHttpDataSource extends BaseDataSource implements HttpDataSource, 
       responseBody = Assertions.checkNotNull(response.body());
       responseByteStream = responseBody.byteStream();
     } catch (IOException e) {
-      if (activeCall == call) {
-        activeCall = null;
+      synchronized (callLock) {
+        if (activeCall == call) {
+          activeCall = null;
+        }
       }
       IOException cause = e;
       if (call.isCanceled() && !(e instanceof InterruptedIOException)) {
@@ -266,7 +275,10 @@ public class OkHttpDataSource extends BaseDataSource implements HttpDataSource, 
 
   @Override
   public void cancel() {
-    Call call = activeCall;
+    Call call;
+    synchronized (callLock) {
+      call = activeCall;
+    }
     if (call != null) {
       call.cancel();
     }
@@ -279,7 +291,9 @@ public class OkHttpDataSource extends BaseDataSource implements HttpDataSource, 
       transferEnded();
       closeConnectionQuietly();
     } else {
-      activeCall = null;
+      synchronized (callLock) {
+        activeCall = null;
+      }
     }
   }
 

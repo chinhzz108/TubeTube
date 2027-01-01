@@ -763,7 +763,7 @@ pub fn parse_videoplayback_url(uri: &str) -> ParsedStreamUrl {
     let has_explicit_range = find_url_param(bytes, b"range").is_some();
 
     ParsedStreamUrl {
-        is_cacheable_vod: itag > 0,
+        is_cacheable_vod: itag > 0 && !has_explicit_range,
         itag,
         clen,
         dur_ms,
@@ -774,7 +774,7 @@ pub fn parse_videoplayback_url(uri: &str) -> ParsedStreamUrl {
 
 /// Builds a stable single-video canonical `SimpleCache` key that ignores ephemeral CDN tokens
 /// (`rn`, `rbuf`, `cpn`, `expire`, `ip`) and avoids `exoplayer-amzn-2.10.6`'s
-/// `absoluteStreamPosition` cache-key bug.
+/// `absoluteStreamPosition` cache-key bug while isolating variants with distinct `clen` or `xtags`.
 pub fn canonical_cache_key(video_id: &str, uri: &str) -> String {
     let parsed = parse_videoplayback_url(uri);
     if parsed.is_cacheable_vod && !video_id.is_empty() && parsed.itag > 0 {
@@ -782,14 +782,15 @@ pub fn canonical_cache_key(video_id: &str, uri: &str) -> String {
             Some(xt) if !xt.is_empty() => format!("_x_{:016x}", fnv1a_64(xt)),
             _ => String::new(),
         };
-        if parsed.has_explicit_range {
-            if let Some(range) = find_url_param(uri.as_bytes(), b"range") {
-                if let Ok(rstr) = std::str::from_utf8(range) {
-                    return format!("v_{}_i_{}{}_r_{}", video_id, parsed.itag, xtags_suffix, rstr);
-                }
-            }
-        }
-        return format!("v_{}_i_{}{}", video_id, parsed.itag, xtags_suffix);
+        let clen_suffix = if parsed.clen > 0 {
+            format!("_c_{}", parsed.clen)
+        } else {
+            String::new()
+        };
+        return format!(
+            "v_{}_i_{}{}{}",
+            video_id, parsed.itag, xtags_suffix, clen_suffix
+        );
     }
     let h = fnv1a_64(uri.as_bytes());
     if video_id.is_empty() {
@@ -1216,6 +1217,9 @@ pub fn scan_ump_file(path: &str, expected_itag: i32) -> [i64; 9] {
     let mut backoff_ms = 0i64;
     let mut control_flags = 0i64;
     let mut scratch = Vec::with_capacity(256);
+    // Track open segments (header_id, seq, start_ms, dur_ms) until matching UMP_MEDIA_END arrives,
+    // so a response cut cleanly between parts never indexes an incomplete/truncated segment.
+    let mut pending_segments: Vec<(u32, i64, i64, i64)> = Vec::with_capacity(8);
     let mut pos = 0u64;
 
     loop {
@@ -1283,22 +1287,50 @@ pub fn scan_ump_file(path: &str, expected_itag: i32) -> [i64; 9] {
                         0
                     };
                     if dur_ms > 0 && mh.seq > 0 {
-                        seg_count += 1;
-                        if mh.seq < first_seq {
-                            first_seq = mh.seq;
-                        }
-                        if mh.seq >= last_seq {
-                            last_seq = mh.seq;
-                            last_seg_start_ms = start_ms;
-                            last_seg_dur_ms = dur_ms;
-                        }
-                        if start_ms < min_start_ms {
-                            min_start_ms = start_ms;
-                        }
-                        let end_ms = start_ms.saturating_add(dur_ms);
-                        if end_ms > max_end_ms {
-                            max_end_ms = end_ms;
-                        }
+                        pending_segments.retain(|&(id, _, _, _)| id != mh.header_id);
+                        pending_segments.push((mh.header_id, mh.seq, start_ms, dur_ms));
+                    }
+                }
+            }
+            UMP_MEDIA_END => {
+                if part_size == 0 {
+                    control_flags |= UMP_FLAG_ERROR;
+                    break;
+                }
+                let (hdr_id, hdr_bytes) = match read_ump_varint_counted(&mut reader) {
+                    Some(v) => v,
+                    None => {
+                        control_flags |= UMP_FLAG_ERROR;
+                        break;
+                    }
+                };
+                if hdr_bytes > part_size {
+                    control_flags |= UMP_FLAG_ERROR;
+                    break;
+                }
+                let rem = part_size - hdr_bytes;
+                if rem > 0 && reader.seek(SeekFrom::Current(rem as i64)).is_err() {
+                    control_flags |= UMP_FLAG_ERROR;
+                    break;
+                }
+                pos = part_end;
+                if let Some(idx) = pending_segments.iter().position(|&(id, _, _, _)| id == hdr_id) {
+                    let (_, seq, start_ms, dur_ms) = pending_segments.swap_remove(idx);
+                    seg_count += 1;
+                    if seq < first_seq {
+                        first_seq = seq;
+                    }
+                    if seq >= last_seq {
+                        last_seq = seq;
+                        last_seg_start_ms = start_ms;
+                        last_seg_dur_ms = dur_ms;
+                    }
+                    if start_ms < min_start_ms {
+                        min_start_ms = start_ms;
+                    }
+                    let end_ms = start_ms.saturating_add(dur_ms);
+                    if end_ms > max_end_ms {
+                        max_end_ms = end_ms;
                     }
                 }
             }
@@ -1371,6 +1403,10 @@ pub fn scan_ump_file(path: &str, expected_itag: i32) -> [i64; 9] {
         }
     }
 
+    if !pending_segments.is_empty() {
+        // At least one matching-itag media segment started without a closing UMP_MEDIA_END.
+        control_flags |= UMP_FLAG_ERROR;
+    }
     if seg_count == 0 {
         first_seq = -1;
         min_start_ms = -1;
@@ -1648,7 +1684,23 @@ mod tests {
         assert_eq!(p.dur_ms, 612_401);
         assert!(!p.is_audio);
         assert!(!p.has_explicit_range);
-        assert_eq!(canonical_cache_key("dQw4w9WgXcQ", vp9_1440p), "v_dQw4w9WgXcQ_i_308");
+        assert_eq!(
+            canonical_cache_key("dQw4w9WgXcQ", vp9_1440p),
+            "v_dQw4w9WgXcQ_i_308_c_482910440"
+        );
+
+        // Explicit ?range=... sub-segment URLs are NOT cacheable as monolithic VOD streams
+        let ranged = "https://rr3.googlevideo.com/videoplayback?itag=308&clen=482910440&range=0-1048575";
+        let pr = parse_videoplayback_url(ranged);
+        assert!(!pr.is_cacheable_vod);
+        assert!(pr.has_explicit_range);
+
+        // Distinct clen values for the same itag MUST produce distinct cache keys
+        let alt_clen = "https://rr3.googlevideo.com/videoplayback?itag=308&clen=482910999&dur=612.401";
+        assert_ne!(
+            canonical_cache_key("dQw4w9WgXcQ", vp9_1440p),
+            canonical_cache_key("dQw4w9WgXcQ", alt_clen)
+        );
 
         let opus = "https://rr3---sn-8pxuuxa.googlevideo.com/videoplayback?itag=251&clen=9821120&dur=612.4&mime=audio%2Fwebm";
         let pa = parse_videoplayback_url(opus);
@@ -1782,8 +1834,14 @@ mod tests {
     fn scans_sabr_ump_file_skipping_media_payloads_and_extracts_timing_and_backoff() {
         let mut ump = Vec::new();
         // Segment 4 (15000..20000ms) + Segment 5 (20000..25000ms) for itag=303 (1080p60)
-        for (seq, start_ms, dur_ms) in [(4u64, 15_000u64, 5_000u64), (5u64, 20_000u64, 5_000u64)] {
+        for (hdr_id, seq, start_ms, dur_ms) in [
+            (1u64, 4u64, 15_000u64, 5_000u64),
+            (2u64, 5u64, 20_000u64, 5_000u64),
+        ] {
             let mut mh = Vec::new();
+            // field 1 = header_id
+            mh.push((1 << 3) | 0);
+            write_proto_varint(&mut mh, hdr_id);
             // field 3 = itag(303)
             mh.push((3 << 3) | 0);
             write_proto_varint(&mut mh, 303);
@@ -1805,6 +1863,13 @@ mod tests {
             write_ump_varint(&mut ump, 21);
             write_ump_varint(&mut ump, 100_000);
             ump.extend(std::iter::repeat(0xAA).take(100_000));
+
+            // Closing MEDIA_END (part 22) with matching header_id
+            let mut mend = Vec::new();
+            write_ump_varint(&mut mend, hdr_id as u32);
+            write_ump_varint(&mut ump, UMP_MEDIA_END);
+            write_ump_varint(&mut ump, mend.len() as u32);
+            ump.extend_from_slice(&mend);
         }
 
         // NEXT_REQUEST_POLICY (part 35) with field 4 backoff_time_ms = 750
@@ -1844,6 +1909,28 @@ mod tests {
         std::fs::write(&trunc_path, &ump[..ump.len() - 500]).unwrap();
         let trunc_meta = scan_ump_file(&trunc_path.to_string_lossy(), 303);
         assert_ne!(trunc_meta[8] & UMP_FLAG_ERROR, 0);
+
+        // Regression test: clean-boundary EOF missing UMP_MEDIA_END must NOT commit segment & MUST flag error
+        let mut unclosed = Vec::new();
+        let mut mh = Vec::new();
+        mh.push((1 << 3) | 0);
+        write_proto_varint(&mut mh, 9);
+        mh.push((3 << 3) | 0);
+        write_proto_varint(&mut mh, 303);
+        mh.push((9 << 3) | 0);
+        write_proto_varint(&mut mh, 7);
+        mh.push((11 << 3) | 0);
+        write_proto_varint(&mut mh, 30_000);
+        mh.push((12 << 3) | 0);
+        write_proto_varint(&mut mh, 5_000);
+        write_ump_varint(&mut unclosed, UMP_MEDIA_HEADER);
+        write_ump_varint(&mut unclosed, mh.len() as u32);
+        unclosed.extend_from_slice(&mh);
+        let unclosed_path = dir.join("unclosed_303.ump");
+        std::fs::write(&unclosed_path, &unclosed).unwrap();
+        let unclosed_meta = scan_ump_file(&unclosed_path.to_string_lossy(), 303);
+        assert_eq!(unclosed_meta[0], 0);
+        assert_ne!(unclosed_meta[8] & UMP_FLAG_ERROR, 0);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

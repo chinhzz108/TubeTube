@@ -314,8 +314,13 @@ public final class CacheDataSource implements DataSource, CancelableDataSource {
       } else if (currentDataSpecLengthUnset) {
         setNoBytesRemainingAndMaybeStoreLength();
       } else if (bytesRemaining > 0 || bytesRemaining == C.LENGTH_UNSET) {
+        boolean wasReadingCache = isReadingFromCache();
+        long prevPosition = readPosition;
         closeCurrentSource();
         openNextSource(false);
+        if (wasReadingCache && isReadingFromCache() && readPosition == prevPosition) {
+          throw new java.io.EOFException("Truncated cache span at position " + readPosition);
+        }
         return read(buffer, offset, readLength);
       }
       return bytesRead;

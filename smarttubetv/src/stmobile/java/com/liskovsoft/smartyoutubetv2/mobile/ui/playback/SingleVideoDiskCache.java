@@ -88,7 +88,9 @@ public final class SingleVideoDiskCache {
     private static final ExecutorService sPrefetchExecutor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(() -> {
             try {
-                Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
+                // Use LESS_FAVORABLE instead of BACKGROUND to avoid priority inversion when
+                // holding SimpleCache monitor locks during active seeks.
+                Process.setThreadPriority(Process.THREAD_PRIORITY_LESS_FAVORABLE);
             } catch (Throwable ignored) {
             }
             r.run();
@@ -186,7 +188,9 @@ public final class SingleVideoDiskCache {
 
         @Override
         public boolean requiresCacheSpanTouches() {
-            return mDelegate.requiresCacheSpanTouches();
+            // Single-video Flash cache is wiped on video switch; skipping per-read SQLite
+            // touch writes avoids synchronous disk I/O inside SimpleCache's monitor lock.
+            return false;
         }
 
         @Override
@@ -432,14 +436,8 @@ public final class SingleVideoDiskCache {
             return;
         }
 
-        if (videoId.equals(sActiveVideoId) && sDiskCacheActiveForSource && !sCurrentSourceLive) {
-            // Same VOD re-prepared (e.g. surface/track reset): keep cached spans & resume cleanly.
-            sVideoOpenedElapsedMs = SystemClock.elapsedRealtime();
-            schedulePrefetchKick(500L);
-            return;
-        }
-
-        cancelPrefetchImmediate("video_switch");
+        boolean sameVideoReopen = videoId.equals(sActiveVideoId) && sDiskCacheActiveForSource && !sCurrentSourceLive;
+        cancelPrefetchImmediate(sameVideoReopen ? "dash_reload" : "video_switch");
         sActiveVideoId = videoId;
         sCurrentSourceLive = false;
         sDiskCacheActiveForSource = true;
@@ -454,9 +452,16 @@ public final class SingleVideoDiskCache {
             sAudioTrack.reset();
         }
 
-        final String keepPrefix = "v_" + videoId + "_";
-        sCleanupExecutor.execute(() -> purgeKeysNotStartingWithSafe(keepPrefix));
-        Log.i(TAG, "DASH VOD opened videoId=" + videoId + " gen=" + gen + " -> single-video disk cache active");
+        if (sameVideoReopen) {
+            // Same video reopened (e.g. ErrorFixerController reload / engine restart): wipe stale
+            // spans so a reload never loops back into corrupted local cache bytes.
+            sCleanupExecutor.execute(SingleVideoDiskCache::purgeAllDiskKeysSafe);
+        } else {
+            final String keepPrefix = "v_" + videoId + "_";
+            sCleanupExecutor.execute(() -> purgeKeysNotStartingWithSafe(keepPrefix));
+        }
+        Log.i(TAG, "DASH VOD opened videoId=" + videoId + " gen=" + gen
+                + (sameVideoReopen ? " (reopened -> cache wiped)" : " -> single-video disk cache active"));
         schedulePrefetchKick(SingleVideoDiskCachePolicy.WARMUP_DELAY_MS);
     }
 
@@ -806,8 +811,20 @@ public final class SingleVideoDiskCache {
                         }
                     }
 
+                    DataSpec cacheSpec = dataSpec.isFlagSet(DataSpec.FLAG_ALLOW_CACHE_FRAGMENTATION)
+                            ? dataSpec
+                            : new DataSpec(
+                                    dataSpec.uri,
+                                    dataSpec.httpMethod,
+                                    dataSpec.httpBody,
+                                    dataSpec.absoluteStreamPosition,
+                                    dataSpec.position,
+                                    dataSpec.length,
+                                    dataSpec.key,
+                                    dataSpec.flags | DataSpec.FLAG_ALLOW_CACHE_FRAGMENTATION,
+                                    dataSpec.httpRequestHeaders);
                     mActiveDelegate = getOrCreateCacheDataSource(cache);
-                    return mActiveDelegate.open(dataSpec);
+                    return mActiveDelegate.open(cacheSpec);
                 }
             }
 
@@ -893,8 +910,16 @@ public final class SingleVideoDiskCache {
                 return;
             }
             long delta = endByte - mLastRecordedEndByte;
-            TubeTubeRustBridge.streamCacheRecordSpan(
-                    mOpenGen, mOpenIsAudio, mOpenItag, mOpenStartByte, endByte, mOpenClen, mOpenDurMs);
+            // Verify the span is actually stored in SimpleCache before recording it in Rust so
+            // bypassed/failed cache writes never create phantom spans that mislead prefetching.
+            SimpleCache cache = sSimpleCache;
+            boolean actuallyInCache = cache != null
+                    && mOpenTrackKey != null
+                    && cache.getCachedLength(mOpenTrackKey, mLastRecordedEndByte, delta) > 0L;
+            if (actuallyInCache) {
+                TubeTubeRustBridge.streamCacheRecordSpan(
+                        mOpenGen, mOpenIsAudio, mOpenItag, mOpenStartByte, endByte, mOpenClen, mOpenDurMs);
+            }
             mLastRecordedEndByte = endByte;
             synchronized (sTrackLock) {
                 TrackCursor tc = mOpenIsAudio ? sAudioTrack : sVideoTrack;
@@ -902,7 +927,7 @@ public final class SingleVideoDiskCache {
                     if (endByte > tc.exoReadEndByte) {
                         tc.exoReadEndByte = endByte;
                     }
-                    if (endByte > tc.cachedHorizonByte) {
+                    if (actuallyInCache && endByte > tc.cachedHorizonByte) {
                         tc.cachedHorizonByte = endByte;
                     }
                     tc.exoTotalBytesRead += delta;
@@ -1026,7 +1051,7 @@ public final class SingleVideoDiskCache {
         byte[] scratch = new byte[PREFETCH_SCRATCH_BYTES];
         DataSource.Factory upstreamFactory = sUpstreamFactory;
         if (upstreamFactory == null) {
-            upstreamFactory = new DefaultHttpDataSourceFactory("TubeTube");
+            upstreamFactory = new DefaultHttpDataSourceFactory("TubeTube", null, 8_000, 8_000, true);
         }
         final CacheKeyFactory loopKeyFactory = newBoundKeyFactory(loopVideoId);
         CacheDataSourceFactory cacheDsFactory = new CacheDataSourceFactory(
@@ -1168,7 +1193,8 @@ public final class SingleVideoDiskCache {
             long targetDurMs = fetchAudio ? audioDurMs : videoDurMs;
             String cacheKey = TubeTubeRustBridge.canonicalStreamCacheKey(loopVideoId, targetUri);
 
-            DataSpec spec = new DataSpec(Uri.parse(targetUri), gapStart, gapLen, cacheKey);
+            DataSpec spec = new DataSpec(
+                    Uri.parse(targetUri), gapStart, gapLen, cacheKey, DataSpec.FLAG_ALLOW_CACHE_FRAGMENTATION);
             sActivePrefetchDataSource = cacheDs;
             try {
                 if (cancelToken.get() || gen != sGeneration.get()) {

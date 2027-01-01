@@ -143,7 +143,7 @@ public class SeekOptimizationTest {
         assertArrayEquals(payload, buf);
         ds.close();
 
-        // CancelableDataSource.cancel() must close immediately and reject subsequent open().
+        // CancelableDataSource.cancel() must close immediately and reject subsequent open() and read().
         SabrVodDiskCache.FileBackedSabrDataSource canceledDs =
                 SabrVodDiskCache.FileBackedSabrDataSource.tryOpenPinned(tmp, null);
         assertNotNull(canceledDs);
@@ -154,6 +154,21 @@ public class SeekOptimizationTest {
         } catch (java.io.InterruptedIOException expected) {
             threwInterrupted = true;
         }
-        assertTrue("Canceled FileBackedSabrDataSource must throw InterruptedIOException", threwInterrupted);
+        assertTrue("Canceled FileBackedSabrDataSource open() must throw InterruptedIOException", threwInterrupted);
+
+        // Canceling mid-read MUST also throw InterruptedIOException (never silent RESULT_END_OF_INPUT).
+        SabrVodDiskCache.FileBackedSabrDataSource midReadDs =
+                SabrVodDiskCache.FileBackedSabrDataSource.tryOpenPinned(tmp, null);
+        assertNotNull(midReadDs);
+        midReadDs.open(new DataSpec(Uri.parse("sabr-cache://hit/2/303")));
+        midReadDs.cancel();
+        boolean readThrewInterrupted = false;
+        try {
+            midReadDs.read(new byte[8], 0, 8);
+        } catch (java.io.InterruptedIOException expected) {
+            readThrewInterrupted = true;
+        }
+        assertTrue("Canceled FileBackedSabrDataSource read() must throw InterruptedIOException", readThrewInterrupted);
+        midReadDs.close();
     }
 }

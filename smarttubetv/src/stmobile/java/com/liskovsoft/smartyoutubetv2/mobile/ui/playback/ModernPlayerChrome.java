@@ -226,7 +226,10 @@ final class ModernPlayerChrome {
             mHost.tickle();
         });
         mPlayPause.setOnClickListener(v -> {
-            if (mHost.style().tapTogglesPlayback()) {
+            if (mHost.isEngineInitialized() && !mHost.containsMedia() && mHost.getVideo() != null) {
+                mHost.reviveIdlePlayback();
+                mHost.tickle();
+            } else if (mHost.style().tapTogglesPlayback()) {
                 mHost.togglePlaybackFromTap();
             } else {
                 mHost.setPlayWhenReady(!mHost.getPlayWhenReady());
@@ -299,7 +302,7 @@ final class ModernPlayerChrome {
                 }
                 long duration = mHost.getDurationMs();
                 if (duration > 0) {
-                    mHost.setPositionMs(duration * seekBar.getProgress() / SEEK_MAX);
+                    mHost.seekByUser(duration * seekBar.getProgress() / SEEK_MAX);
                 }
                 mUserSeeking = false;
                 mLastPreviewChapter = null;
@@ -994,12 +997,16 @@ final class ModernPlayerChrome {
         showSheet(Math.min(actions.size() * dp(SHEET_ROW_HEIGHT_DP), maxSheetListHeight()));
     }
 
+    boolean isUserSeeking() {
+        return mUserSeeking;
+    }
+
     private void jumpToLiveEdge() {
         KakashiMotion.hapticTick(mLivePill);
         long dur = mHost.getDurationMs();
         long target = LiveEdgePolicy.computeJumpToLivePositionMs(dur);
         if (target > 0L) {
-            mHost.setPositionMs(target);
+            mHost.seekByUser(target);
         }
         mHost.setPlayWhenReady(true);
         Toast.makeText(mActivity, R.string.mobile_live_jumped_toast, Toast.LENGTH_SHORT).show();
@@ -1676,7 +1683,7 @@ final class ModernPlayerChrome {
                 }
                 if (action instanceof ChapterAction) {
                     closeSheet();
-                    mHost.setPositionMs(((ChapterAction) action).startTimeMs);
+                    mHost.seekByUser(((ChapterAction) action).startTimeMs);
                     mHost.setPlayWhenReady(true);
                     mHost.tickle();
                     return;
@@ -1736,7 +1743,7 @@ final class ModernPlayerChrome {
                 if (action.getId() == R.id.action_mobile_transcript) {
                     closeSheet();
                     MobileTranscriptSheet.show(mActivity, mHost.getVideo(), mHost.getPositionMs(), pos -> {
-                        mHost.setPositionMs(pos);
+                        mHost.seekByUser(pos);
                         mHost.setPlayWhenReady(true);
                         mHost.tickle();
                     });
