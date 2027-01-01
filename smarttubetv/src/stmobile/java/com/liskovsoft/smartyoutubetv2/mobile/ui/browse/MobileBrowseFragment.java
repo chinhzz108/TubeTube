@@ -489,8 +489,9 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
      */
     private void schedulePostBackgroundRefresh() {
         mCacheHandler.removeCallbacks(mPostBackgroundRefresh);
-        // Wait 350ms so MobileApplication's off-thread socket eviction & OAuth reset complete first.
-        mCacheHandler.postDelayed(mPostBackgroundRefresh, 350L);
+        // Wait for MobileApplication's full session reset (if in flight) plus 250ms settle so
+        // Browse never races OAuth/AppInfo/PoToken refresh on resume.
+        mCacheHandler.postDelayed(() -> MobileApplication.runAfterFullReset(mPostBackgroundRefresh), 250L);
     }
 
     private final Runnable mPostBackgroundRefresh = () -> {
@@ -1575,17 +1576,22 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         }
         mLastUnseenCheckElapsedMs = now;
         final String expectedAccount = accountTag();
-        MobileNotificationsLoader.fetchUnseenCountAsync(unseenCount -> {
+        MobileApplication.runAfterFullReset(() -> {
             if (!isAdded() || getContext() == null || !expectedAccount.equals(accountTag())) {
                 return;
             }
-            if (unseenCount > 0 && mCurrentSectionId != MediaGroup.TYPE_NOTIFICATIONS) {
-                MobileNotificationPrefs.markHasUnread(getContext());
-                updateNotificationsBadge();
-            } else if (unseenCount == 0 && MobileNotificationPrefs.hasUnread(getContext())) {
-                MobileNotificationPrefs.markAllRead(getContext());
-                updateNotificationsBadge();
-            }
+            MobileNotificationsLoader.fetchUnseenCountAsync(unseenCount -> {
+                if (!isAdded() || getContext() == null || !expectedAccount.equals(accountTag())) {
+                    return;
+                }
+                if (unseenCount > 0 && mCurrentSectionId != MediaGroup.TYPE_NOTIFICATIONS) {
+                    MobileNotificationPrefs.markHasUnread(getContext());
+                    updateNotificationsBadge();
+                } else if (unseenCount == 0 && MobileNotificationPrefs.hasUnread(getContext())) {
+                    MobileNotificationPrefs.markAllRead(getContext());
+                    updateNotificationsBadge();
+                }
+            });
         });
     }
 

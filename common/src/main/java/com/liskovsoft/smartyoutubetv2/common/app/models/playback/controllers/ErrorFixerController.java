@@ -431,6 +431,21 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
         return true;
     }
 
+    /**
+     * Detects PoTokenWebView4 / TvPoTokenWebView4 Doze-wakeup timeout where latch.await(10s)
+     * expires before JS assigns {@code lateinit var pot}.
+     */
+    static boolean isPoTokenUninitializedError(Throwable error) {
+        if (error == null) {
+            return false;
+        }
+        String className = error.getClass().getName();
+        String msg = error.getMessage();
+        return "kotlin.UninitializedPropertyAccessException".equals(className)
+                && msg != null
+                && msg.contains("lateinit property pot");
+    }
+
     private int nextPoTokenAttempt(Video video) {
         if (!Helpers.equals(video.videoId, mPoTokenFixVideoId)) {
             mPoTokenFixVideoId = video.videoId;
@@ -541,7 +556,7 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
             getPlayerData().setFormat(FormatItem.AUDIO_HQ_MP4A);
             restartEngine = false;
         } else if (type == PlayerEventListener.ERROR_TYPE_UNEXPECTED) {
-            if (error instanceof PoTokenError) {
+            if (error instanceof PoTokenError || isPoTokenUninitializedError(error)) {
                 if (getPlayerTweaksData().isNetworkErrorFixingDisabled()) {
                     showMessage = false;
                     if (sPoTokenResetHook != null) {

@@ -75,7 +75,7 @@ final class MobileShareDialog {
 
         TextView urlPreview = new TextView(context);
         urlPreview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        urlPreview.setTextColor(0xFF38BDF8);
+        urlPreview.setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.brand_accent));
         urlPreview.setPadding(Math.round(12 * density), Math.round(10 * density),
                 Math.round(12 * density), Math.round(10 * density));
         urlPreview.setBackgroundResource(R.drawable.bg_mobile_panel_pill);

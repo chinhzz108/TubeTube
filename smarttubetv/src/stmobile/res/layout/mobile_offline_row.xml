@@ -50,4 +50,16 @@
             android:max="100"
             android:visibility="gone" />
     </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/offline_delete"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_marginStart="4dp"
+        android:background="@drawable/bg_borderless_feedback"
+        android:contentDescription="@string/mobile_offline_delete"
+        android:padding="9dp"
+        android:scaleType="fitCenter"
+        android:src="@android:drawable/ic_menu_delete"
+        android:tint="@color/mobile_text_secondary" />
 </LinearLayout>

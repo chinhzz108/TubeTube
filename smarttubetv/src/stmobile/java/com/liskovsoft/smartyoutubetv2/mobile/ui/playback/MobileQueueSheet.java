@@ -169,13 +169,13 @@ public final class MobileQueueSheet {
             TextView handle = new TextView(ctx);
             handle.setText("≡");
             handle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-            handle.setTextColor(0xFF94A3B8);
+            handle.setTextColor(androidx.core.content.ContextCompat.getColor(ctx, R.color.mobile_text_secondary));
             handle.setPadding(Math.round(4 * d), 0, Math.round(10 * d), 0);
             row.addView(handle);
 
             ImageView thumb = new ImageView(ctx);
             thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            thumb.setBackgroundColor(0xFF1A222D);
+            thumb.setBackgroundColor(androidx.core.content.ContextCompat.getColor(ctx, R.color.mobile_thumbnail_placeholder));
             LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(Math.round(80 * d), Math.round(45 * d));
             tLp.rightMargin = Math.round(10 * d);
             thumb.setLayoutParams(tLp);
@@ -195,7 +195,7 @@ public final class MobileQueueSheet {
             author.setMaxLines(1);
             author.setEllipsize(TextUtils.TruncateAt.END);
             author.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-            author.setTextColor(0xFF94A3B8);
+            author.setTextColor(androidx.core.content.ContextCompat.getColor(ctx, R.color.mobile_text_secondary));
             textCol.addView(author);
 
             row.addView(textCol);
@@ -206,9 +206,12 @@ public final class MobileQueueSheet {
         public void onBindViewHolder(@NonNull Holder h, int position) {
             Video v = mItems.get(position);
             boolean active = mCurrent != null && mCurrent.equals(v);
+            android.content.Context ctx = h.title.getContext();
+            int accent = androidx.core.content.ContextCompat.getColor(ctx, R.color.brand_accent);
+            int primary = androidx.core.content.ContextCompat.getColor(ctx, R.color.mobile_text_primary);
             h.title.setText(v.getTitle() != null ? v.getTitle() : "");
             h.title.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
-            h.title.setTextColor(active ? 0xFF38BDF8 : 0xFFE8EEF5);
+            h.title.setTextColor(active ? accent : primary);
             h.author.setText(v.getAuthor() != null ? v.getAuthor() : "");
             h.itemView.setBackgroundColor(active ? 0x2238BDF8 : 0x00000000);
             if (!TextUtils.isEmpty(v.getCardImageUrl()) && isContextAlive(h.thumb.getContext())) {

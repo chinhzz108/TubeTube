@@ -302,6 +302,9 @@ public class MobileOfflineActivity extends AppCompatActivity {
                 confirmDelete(v);
                 return true;
             });
+            if (h.deleteBtn != null) {
+                h.deleteBtn.setOnClickListener(x -> confirmDelete(v));
+            }
         }
 
         @Override
@@ -323,6 +326,7 @@ public class MobileOfflineActivity extends AppCompatActivity {
             final TextView title;
             final TextView status;
             final ProgressBar progress;
+            final View deleteBtn;
 
             Holder(View itemView) {
                 super(itemView);
@@ -330,6 +334,7 @@ public class MobileOfflineActivity extends AppCompatActivity {
                 title = itemView.findViewById(R.id.offline_title);
                 status = itemView.findViewById(R.id.offline_status);
                 progress = itemView.findViewById(R.id.offline_progress);
+                deleteBtn = itemView.findViewById(R.id.offline_delete);
             }
         }
     }

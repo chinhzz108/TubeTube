@@ -223,6 +223,56 @@ public class MobileApplication extends MainApplication {
         }
     }
 
+    /**
+     * Thread-safe replacement for MediaServiceCore's mutableMapOf authHeaders so concurrent OkHttp
+     * interceptor reads during long-background resume can never hit ConcurrentModificationException.
+     */
+    static final class SafeAuthHeadersMap extends java.util.concurrent.ConcurrentHashMap<String, String> {
+        SafeAuthHeadersMap() {
+            super();
+        }
+
+        SafeAuthHeadersMap(java.util.Map<? extends String, ? extends String> initial) {
+            super();
+            if (initial != null) {
+                putAll(initial);
+            }
+        }
+
+        @Override
+        public String put(String key, String value) {
+            if (key == null) return null;
+            if (value == null) return super.remove(key);
+            return super.put(key, value);
+        }
+
+        @Override
+        public void putAll(java.util.Map<? extends String, ? extends String> m) {
+            if (m == null) return;
+            for (java.util.Map.Entry<? extends String, ? extends String> e : m.entrySet()) {
+                put(e.getKey(), e.getValue());
+            }
+        }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void hardenRetrofitAuthHeadersOnce() {
+        try {
+            Class<?> cls = Class.forName("com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper");
+            java.lang.reflect.Field f = cls.getDeclaredField("authHeaders");
+            f.setAccessible(true);
+            Object current = f.get(null);
+            if (current instanceof SafeAuthHeadersMap) {
+                return;
+            }
+            java.util.Map initial = current instanceof java.util.Map ? (java.util.Map) current : null;
+            f.set(null, new SafeAuthHeadersMap(initial));
+            android.util.Log.i("TubeTubeNet", "Hardened RetrofitOkHttpHelper.authHeaders with ConcurrentHashMap");
+        } catch (Throwable ignored) {
+            // Best-effort hardening across JVM/ART versions (resume serialization also guards races).
+        }
+    }
+
     /** Registers a weak callback invoked the instant the entire TubeTube app enters background. */
     public static void setAppBackgroundListener(Runnable listener) {
         MobileApplication app = sInstance;
@@ -309,6 +359,7 @@ public class MobileApplication extends MainApplication {
         // exceptions it deliberately swallows are never recorded as crashes.
         StatsReporter.installCrashHandler(this);
         super.onCreate();
+        hardenRetrofitAuthHeadersOnce();
         com.liskovsoft.smartyoutubetv2.mobile.ui.browse.MobileSettingsRows.registerPhoneDialogFilters(this);
         configureCompactGlideMemory();
         TubeTubeRustBridge.logStartupStatus();
@@ -794,10 +845,11 @@ public class MobileApplication extends MainApplication {
             }
         } catch (Throwable ignored) {
         }
-        if (appBackgrounded && !bgAudioPlaying && !mPoTokenReleasedThisBgStay) {
+        if (severePressure && appBackgrounded && !bgAudioPlaying && !mPoTokenReleasedThisBgStay) {
             mPoTokenReleasedThisBgStay = true;
-            // Release hidden WebPoToken Chromium WebView only when no live audio stream is active
-            // (destroying Chromium WebView on the main thread can cause a 100-300ms pause).
+            // Release hidden WebPoToken Chromium WebView only under genuine memory pressure (not
+            // every normal app switch) to avoid WebViewUtil.destroyBotGuard's global clearCache(true)
+            // causing slow cold BotGuard regeneration on return.
             releaseIdlePoTokenWebView();
         }
         final int arenaCap = severePressure ? 128 * 1024 : 256 * 1024;
