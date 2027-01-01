@@ -748,6 +748,10 @@ public class PlaybackTransportRowPresenter extends PlaybackRowPresenter {
 
         void setBufferedPosition(long progressMs) {
             mSecondaryProgressInMs = progressMs;
+            if (mTotalTimeInMs <= 0) {
+                mProgressBar.setSecondaryProgress(0);
+                return;
+            }
             // Solve the progress bar by using ratio
             double ratio = (double) progressMs / mTotalTimeInMs;           // Range: [0, 1]
             double progressRatio = ratio * Integer.MAX_VALUE;   // Could safely cast to int

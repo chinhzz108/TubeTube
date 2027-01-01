@@ -75,7 +75,7 @@ import java.util.List;
 final class ModernPlayerChrome {
     private static final int POLL_VISIBLE_MS = 200;
     private static final int POLL_HIDDEN_MS = 2_500;
-    private static final int SEEK_MAX = 1000;
+    private static final int SEEK_MAX = 10_000;
     private static final int ACTIVE_TINT = 0xFF38BDF8; // Kakashi Chidori cyan active tint
     private static final int SHEET_MAX_WIDTH_DP = 560;
     private static final int SHEET_ROW_HEIGHT_DP = 52;
@@ -138,8 +138,13 @@ final class ModernPlayerChrome {
             if (!mPolling) {
                 return;
             }
-            sync();
+            try {
+                sync();
+            } catch (RuntimeException e) {
+                android.util.Log.w("TubeTubeChrome", "Poll sync fault: " + e.getMessage());
+            }
             if (mPolling) {
+                mHandler.removeCallbacks(this);
                 mHandler.postDelayed(this, mChromeShown ? POLL_VISIBLE_MS : POLL_HIDDEN_MS);
             }
         }
@@ -410,7 +415,13 @@ final class ModernPlayerChrome {
         }
     }
 
-    /** Stop following (player paused / backgrounded). */
+    /** Cancels active scrub/sheet drag gestures onPause() without stopping seekbar polling. */
+    void cancelTransientGestures() {
+        mSheetDrag.cancel();
+        cancelSeeking();
+    }
+
+    /** Stop following (player stopped / backgrounded). */
     void stop() {
         mPolling = false;
         mHandler.removeCallbacks(mPoll);

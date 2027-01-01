@@ -377,6 +377,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
 
     private final Runnable mAppBackgroundCallback = this::onAppEnteredBackground;
     private boolean mWantsProgressSpinner;
+    private boolean mEngineExistedBeforeStart;
 
     @Override
     public View onCreateView(android.view.LayoutInflater inflater, ViewGroup container,
@@ -431,6 +432,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
     @Override
     public void onStart() {
         healDisabledVideoFormatPref();
+        mEngineExistedBeforeStart = isEngineInitialized();
         super.onStart();
         mPendingBgAudioReason = null;
         mChromeHandler.removeCallbacks(mDeferredBgAudioEnter);
@@ -438,6 +440,11 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         mNetworkResume.start();
         ensureAudioRouteMonitorStarted();
         exitBackgroundAudioOnlyIfVisible("onStart");
+        if (mModernChrome != null) {
+            // Start seekbar polling onStart (not only onResume) so translucent dialogs/overlays
+            // that pause without stopping never freeze the seekbar while video keeps playing.
+            mModernChrome.start();
+        }
         if (mSessionToken != null && isEngineInitialized() && getContext() != null) {
             // Keep the mediaPlayback foreground service healthy while in foreground so leaving the
             // app later (even after dismissing an earlier notification) always preserves audio.
@@ -831,9 +838,17 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         if (play) {
             if (mStreamNeedsRefreshAfterIdle && isEngineInitialized() && getVideo() != null) {
                 mStreamNeedsRefreshAfterIdle = false;
+                mNetworkResume.onPlayRequested();
+                // Do NOT feed stale expired stream URLs into super.setPlayWhenReady(true) before reloading.
                 MobileApplication.prepareFreshNetworkSessionAsync("stale_play_tap", false);
                 mChromeHandler.removeCallbacks(mIdleStreamRefresh);
-                mChromeHandler.postDelayed(mIdleStreamRefresh, 150L);
+                MobileApplication.runAfterFullReset(() -> {
+                    if (isAdded() && isEngineInitialized() && getVideo() != null) {
+                        mChromeHandler.removeCallbacks(mIdleStreamRefresh);
+                        mChromeHandler.postDelayed(mIdleStreamRefresh, 150L);
+                    }
+                });
+                return;
             }
             mNetworkResume.onPlayRequested(); // offline hint / revive a player that died offline
         }
@@ -903,17 +918,24 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         exitBackgroundAudioOnlyIfVisible("onResume");
         mExitedBgAudioSincePause = false;
         long resumeEpoch = MobileApplication.getResumeEpoch();
+        boolean engineExistedBeforeStart = mEngineExistedBeforeStart;
+        mEngineExistedBeforeStart = false;
         if (resumeEpoch != mHandledResumeEpoch) {
             mHandledResumeEpoch = resumeEpoch;
             long bgMs = MobileApplication.getLastBackgroundDurationMs();
-            if (AppResumeRecoveryPolicy.shouldMarkPlayerStreamStale(
-                    bgMs, isEngineInitialized() && isPlaying(), wasBgAudioActivelyPlaying)
+            if (engineExistedBeforeStart
+                    && AppResumeRecoveryPolicy.shouldMarkPlayerStreamStale(
+                            bgMs, isEngineInitialized() && isPlaying(), wasBgAudioActivelyPlaying)
                     && isEngineInitialized() && getVideo() != null) {
                 if (getPlayWhenReady()) {
                     mStreamNeedsRefreshAfterIdle = false;
                     MobileApplication.prepareFreshNetworkSessionAsync("stale_resume_active", false);
-                    mChromeHandler.removeCallbacks(mIdleStreamRefresh);
-                    mChromeHandler.postDelayed(mIdleStreamRefresh, 250L);
+                    MobileApplication.runAfterFullReset(() -> {
+                        if (isAdded() && isEngineInitialized() && getVideo() != null) {
+                            mChromeHandler.removeCallbacks(mIdleStreamRefresh);
+                            mChromeHandler.postDelayed(mIdleStreamRefresh, 200L);
+                        }
+                    });
                 } else {
                     mStreamNeedsRefreshAfterIdle = true;
                 }
@@ -1063,7 +1085,9 @@ public class MobilePlaybackFragment extends PlaybackFragment {
         mChromeHandler.removeCallbacks(mShortsLoopTimeout);
         mWantsProgressSpinner = false;
         if (getProgressBarManager() != null) getProgressBarManager().hide();
-        if (mModernChrome != null) mModernChrome.stop();
+        // Cancel only transient touch gestures onPause; keep seekbar polling alive until onStop()
+        // so translucent overlays/dialogs never freeze the seekbar while video keeps playing.
+        if (mModernChrome != null) mModernChrome.cancelTransientGestures();
         if (mAmbientMode != null) mAmbientMode.stop();
         if (mHoldSpeed != null) mHoldSpeed.release();
         if (mSwipe != null) mSwipe.cancel();
@@ -1084,6 +1108,7 @@ public class MobilePlaybackFragment extends PlaybackFragment {
     @Override
     public void onStop() {
         mAdaptiveQuality.stop();
+        if (mModernChrome != null) mModernChrome.stop();
         if (mAmbientMode != null) mAmbientMode.stop();
         SingleVideoDiskCache.onPlayerForegroundChanged(false, "onStop");
         mChromeHandler.removeCallbacks(mRetryVideoRestore);
@@ -4526,6 +4551,10 @@ public class MobilePlaybackFragment extends PlaybackFragment {
 
         initShortsViews(activity);
         mModernChrome = ModernPlayerChrome.create(this, activity);
+        if (mModernChrome != null && getLifecycle().getCurrentState()
+                .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            mModernChrome.start();
+        }
         initTapDetector(activity);
         mSwipe = SwipeGestures.create(activity, mSwipeSeekHost);
         mPinch = PinchZoom.create(activity, mPinchTarget, mPinchFillHost);

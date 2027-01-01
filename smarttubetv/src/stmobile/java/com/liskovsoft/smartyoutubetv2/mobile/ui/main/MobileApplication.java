@@ -176,6 +176,53 @@ public class MobileApplication extends MainApplication {
         return AppResumeRecoveryPolicy.shouldInvalidateFormatCache(bgDurationMs);
     }
 
+    private static final java.util.concurrent.atomic.AtomicBoolean sFullResetInFlight =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static final Object sFullResetLock = new Object();
+    private static final java.util.List<Runnable> sFullResetWaiters = new java.util.ArrayList<>();
+
+    /**
+     * Runs {@code action} immediately if no long-background full session reset is executing,
+     * otherwise queues it on the main Looper once reset completes (capped by a 2s failsafe).
+     */
+    public static void runAfterFullReset(Runnable action) {
+        if (action == null) return;
+        if (!sFullResetInFlight.get()) {
+            action.run();
+            return;
+        }
+        final java.util.concurrent.atomic.AtomicBoolean ran = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final Runnable once = () -> {
+            if (ran.compareAndSet(false, true)) {
+                action.run();
+            }
+        };
+        synchronized (sFullResetLock) {
+            if (!sFullResetInFlight.get()) {
+                once.run();
+                return;
+            }
+            sFullResetWaiters.add(once);
+        }
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(once, 2_000L);
+    }
+
+    private static void finishFullResetWaiters() {
+        java.util.List<Runnable> waiters;
+        synchronized (sFullResetLock) {
+            sFullResetInFlight.set(false);
+            if (sFullResetWaiters.isEmpty()) {
+                return;
+            }
+            waiters = new java.util.ArrayList<>(sFullResetWaiters);
+            sFullResetWaiters.clear();
+        }
+        android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        for (Runnable r : waiters) {
+            main.post(r);
+        }
+    }
+
     /** Registers a weak callback invoked the instant the entire TubeTube app enters background. */
     public static void setAppBackgroundListener(Runnable listener) {
         MobileApplication app = sInstance;
@@ -241,7 +288,15 @@ public class MobileApplication extends MainApplication {
                 BluetoothAudioStabilityPolicy.BLUETOOTH_AUDIO_TRACK_MAX_BUFFER_US);
         ExoPlayerInitializer.setAudioSessionHook(MobileAudioFxController.instance(this));
         com.liskovsoft.smartyoutubetv2.common.app.models.playback.controllers.ErrorFixerController
-                .setPoTokenResetHook(() -> resetPoTokenProvider(true));
+                .setPoTokenResetHook(() -> {
+                    // TvPoTokenProvider.reset() is lock-free; clear persisted token + TV cache immediately,
+                    // and ALWAYS offload WebPoTokenProvider.reset() to sRecoveryExecutor to avoid AB-BA
+                    // deadlock with PoTokenWebView4 waiting on the main thread while holding WebPoTokenGenLock.
+                    clearKeptTvPoToken();
+                    resetSinglePoTokenProvider("com.liskovsoft.youtubeapi.app.potokennp2.TvPoTokenProvider", true);
+                    sRecoveryExecutor.execute(() ->
+                            resetSinglePoTokenProvider("com.liskovsoft.youtubeapi.app.potokennp2.WebPoTokenProvider", true));
+                });
         VideoStateService.instance(this);
         if (GeneralData.instance(this).isProxyEnabled()) {
             try {
@@ -509,16 +564,21 @@ public class MobileApplication extends MainApplication {
         }
         if (AppResumeRecoveryPolicy.shouldResetFullServiceSession(bgDurationMs, bgAudioPlaying)) {
             SectionMemoryCache.clearAllActive();
+            sFullResetInFlight.set(true);
             sRecoveryExecutor.execute(() -> {
-                evictIdleSocketsSync("full_reset_" + (bgDurationMs / 1000L) + "s");
                 try {
+                    evictIdleSocketsSync("full_reset_" + (bgDurationMs / 1000L) + "s");
+                    // Clear persisted TV PoToken BEFORE invalidateCache() so the single reset inside
+                    // FormatInfoWrapper.resetClient() -> PoTokenGate.resetCache() doesn't race a fresh mint.
+                    clearKeptTvPoToken();
                     // Refresh expired OAuth headers (YouTubeSignInService), AppService, and format cache.
                     com.liskovsoft.youtubeapi.service.YouTubeServiceManager.instance().invalidateCache();
-                    resetPoTokenProvider(true);
                     com.liskovsoft.youtubeapi.service.YouTubeServiceManager.instance().warmUpCacheIfNeeded();
                     android.util.Log.i("TubeTubeNet", "Full session reset completed after "
                             + (bgDurationMs / 60_000L) + "m in background");
                 } catch (Throwable ignored) {
+                } finally {
+                    finishFullResetWaiters();
                 }
             });
             return;
@@ -571,15 +631,19 @@ public class MobileApplication extends MainApplication {
      * when forced) safely via reflection so expired/pending PoTokens never wedge playback.
      */
     private static void resetPoTokenProvider(boolean force) {
+        if (force) {
+            clearKeptTvPoToken();
+        }
         resetSinglePoTokenProvider("com.liskovsoft.youtubeapi.app.potokennp2.WebPoTokenProvider", force);
         resetSinglePoTokenProvider("com.liskovsoft.youtubeapi.app.potokennp2.TvPoTokenProvider", force);
-        if (force) {
-            try {
-                Class<?> kept = Class.forName("com.liskovsoft.youtubeapi.app.potokennp2.KeptTokens");
-                kept.getMethod("clearTvPoToken").invoke(null);
-            } catch (Throwable ignored) {
-                // Best-effort cleanup across MediaServiceCore versions.
-            }
+    }
+
+    private static void clearKeptTvPoToken() {
+        try {
+            Class<?> kept = Class.forName("com.liskovsoft.youtubeapi.service.internal.KeptTokens");
+            kept.getMethod("clearTvPoToken").invoke(null);
+        } catch (Throwable ignored) {
+            // Best-effort cleanup across MediaServiceCore versions.
         }
     }
 
@@ -768,12 +832,12 @@ public class MobileApplication extends MainApplication {
         }
     }
 
-    /** True while ExoPlayer is alive and actively playing/buffering in the background. */
+    /** True while ExoPlayer is alive and actively playing in the background (not paused/idle). */
     private boolean isBackgroundPlaybackActive() {
         try {
             com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter p =
                     com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter.instance(this);
-            return p != null && p.isEngineInitialized() && (p.isPlaying() || p.isRunningInBackground());
+            return p != null && p.isEngineInitialized() && p.isPlaying();
         } catch (Throwable ignored) {
             return false;
         }

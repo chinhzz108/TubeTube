@@ -190,8 +190,13 @@ public class ExoPlayerController implements Player.EventListener, LiveStateProvi
         }
 
         long liveDurationMs = getLiveDurationMs();
-
-        return liveDurationMs != -1 ? liveDurationMs : duration;
+        if (liveDurationMs != -1) {
+            return liveDurationMs;
+        }
+        if (duration == -1 && mVideo != null && !mVideo.isLive && mVideo.getDurationMs() > 0) {
+            return mVideo.getDurationMs();
+        }
+        return duration;
     }
 
     public void setPlayWhenReady(boolean play) {

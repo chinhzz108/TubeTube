@@ -128,6 +128,7 @@ import java.lang.reflect.Method;
   private static final long MAX_LATENCY_US = 5 * C.MICROS_PER_SECOND;
 
   private static final long FORCE_RESET_WORKAROUND_TIMEOUT_MS = 200;
+  private static final long MOBILE_FORCE_RESET_WORKAROUND_TIMEOUT_MS = 500;
 
   private static final int MAX_PLAYHEAD_OFFSET_COUNT = 10;
   private static final int MIN_PLAYHEAD_OFFSET_SAMPLE_INTERVAL_US = 30000;
@@ -372,10 +373,12 @@ import java.lang.reflect.Method;
 
   /** Returns whether the track is in an invalid state and must be recreated. */
   public boolean isStalled(long writtenFrames) {
+    long timeoutMs = DefaultAudioSink.isMobileAudioHardeningEnabled()
+        ? MOBILE_FORCE_RESET_WORKAROUND_TIMEOUT_MS
+        : FORCE_RESET_WORKAROUND_TIMEOUT_MS;
     return forceResetWorkaroundTimeMs != C.TIME_UNSET
         && writtenFrames > 0
-        && SystemClock.elapsedRealtime() - forceResetWorkaroundTimeMs
-            >= FORCE_RESET_WORKAROUND_TIMEOUT_MS;
+        && SystemClock.elapsedRealtime() - forceResetWorkaroundTimeMs >= timeoutMs;
   }
 
   /**

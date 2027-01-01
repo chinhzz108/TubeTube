@@ -81,11 +81,13 @@ import java.lang.annotation.RetentionPolicy;
    * returned before transitioning to {@link #STATE_NO_TIMESTAMP}.
    */
   private static final int INITIALIZING_DURATION_US = 500_000;
+  private static final long STALLED_TIMESTAMP_TIMEOUT_US = 2_000_000L;
 
   private final @Nullable AudioTimestampV19 audioTimestamp;
 
   private @State int state;
   private long initializeSystemTimeUs;
+  private long timestampStallStartUs;
   private long sampleIntervalUs;
   private long lastTimestampSampleTimeUs;
   private long initialTimestampPositionFrames;
@@ -153,6 +155,9 @@ import java.lang.annotation.RetentionPolicy;
           long timestampPositionFrames = audioTimestamp.getTimestampPositionFrames();
           if (timestampPositionFrames > initialTimestampPositionFrames) {
             updateState(STATE_TIMESTAMP_ADVANCING);
+          } else if (systemTimeUs - timestampStallStartUs > STALLED_TIMESTAMP_TIMEOUT_US) {
+            // Broken AudioTrack HAL keeps returning a frozen framePosition; fall back cleanly.
+            updateState(STATE_NO_TIMESTAMP);
           }
         } else {
           reset();
@@ -251,6 +256,7 @@ import java.lang.annotation.RetentionPolicy;
         sampleIntervalUs = FAST_POLL_INTERVAL_US;
         break;
       case STATE_TIMESTAMP:
+        timestampStallStartUs = System.nanoTime() / 1000;
         sampleIntervalUs = FAST_POLL_INTERVAL_US;
         break;
       case STATE_TIMESTAMP_ADVANCING:
