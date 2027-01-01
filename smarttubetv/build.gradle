@@ -346,8 +346,9 @@ android {
             // 23796 = v1.1.5+st32.93 (Automated GitHub Actions release)
             // 23797 = v1.1.6+st32.93 (Automated GitHub Actions release)
             // 23798 = v1.1.7+st32.93 (Automated GitHub Actions release)
-            versionCode 23798
-            versionName "v1.1.7+st32.93"
+            // 23799 = v1.1.8+st32.93 (Automated GitHub Actions release)
+            versionCode 23799
+            versionName "v1.1.8+st32.93"
             ndk {
                 abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
             }
