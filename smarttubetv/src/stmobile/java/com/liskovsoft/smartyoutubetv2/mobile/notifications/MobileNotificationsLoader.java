@@ -119,7 +119,9 @@ public final class MobileNotificationsLoader {
                 String pageId = MobileCommentComposer.getActivePageId();
                 if (!TextUtils.isEmpty(auth)) {
                     MobileNotificationsParser.ParsedPage page = executeCascade(continuationToken, auth, pageId);
-                    if (page != null && !page.items.isEmpty()) {
+                    if (page != null) {
+                        // Even an empty HTTP 200 Bell inbox is authoritative (the user simply has
+                        // 0 Bell notifications): never dump non-bell Subscriptions over an empty inbox!
                         return new InboxResult(page.items, page.nextToken, page.markSeenToken, true);
                     }
                 }
@@ -127,8 +129,10 @@ public final class MobileNotificationsLoader {
                 Log.w(TAG, "YouTube Bell inbox fetch error: " + t.getMessage());
             }
         }
-        // Fallback: if initial page and live Bell endpoint wasn't available, adapt local polled uploads.
-        if (TextUtils.isEmpty(continuationToken)) {
+        // Fallback: only adapt local polled uploads when the user explicitly opted into
+        // "All subscriptions" mode (never flood Bell-Only / Comments-Only users with non-bell videos).
+        if (TextUtils.isEmpty(continuationToken)
+                && MobileNotificationPrefs.getMode(app) == MobileNotificationPrefs.MODE_ALL_SUBSCRIPTIONS) {
             List<MobileNotificationsParser.BellItem> adapted =
                     MobileNotificationsParser.adaptLocalUploads(MobileNotificationPrefs.getHistory(app), vietnamese);
             return new InboxResult(adapted, null, null, false);
@@ -213,6 +217,8 @@ public final class MobileNotificationsLoader {
                 ? ("\"ctoken\":\"" + escapeJson(continuationToken) + "\"")
                 : "\"notificationsMenuRequestType\":\"NOTIFICATIONS_MENU_REQUEST_TYPE_INBOX\"";
 
+        MobileNotificationsParser.ParsedPage emptySuccess = null;
+
         // 1. Primary: Android mobile full notifications inbox (`FEnotifications_inbox`).
         HttpBytes r1 = postAuthed(URL_BROWSE, PostDataHelper.createQueryAndroid(browseFields), auth, pageId);
         if (r1.code == 401) {
@@ -227,6 +233,7 @@ public final class MobileNotificationsLoader {
             if (!p1.items.isEmpty()) {
                 return p1;
             }
+            emptySuccess = p1;
         }
 
         // 2. Fallback: Web Bell menu (`get_notification_menu`).
@@ -236,6 +243,7 @@ public final class MobileNotificationsLoader {
             if (!p2.items.isEmpty()) {
                 return p2;
             }
+            if (emptySuccess == null) emptySuccess = p2;
         }
 
         // 3. Fallback: Android Bell menu (`get_notification_menu`).
@@ -245,8 +253,9 @@ public final class MobileNotificationsLoader {
             if (!p3.items.isEmpty()) {
                 return p3;
             }
+            if (emptySuccess == null) emptySuccess = p3;
         }
-        return null;
+        return emptySuccess;
     }
 
     private static final class HttpBytes {

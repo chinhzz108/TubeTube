@@ -436,12 +436,17 @@ public final class MobileSettingsRows {
     }
 
     private static String notificationsSummary(Context ctx) {
-        if (!MobileNotificationPrefs.isEnabled(ctx)) {
-            return ctx.getString(R.string.mobile_notifications_option_off);
+        switch (MobileNotificationPrefs.getMode(ctx)) {
+            case MobileNotificationPrefs.MODE_BELL_ONLY:
+                return ctx.getString(R.string.mobile_notifications_option_bell);
+            case MobileNotificationPrefs.MODE_COMMENTS_ONLY:
+                return ctx.getString(R.string.mobile_notifications_option_comments);
+            case MobileNotificationPrefs.MODE_ALL_SUBSCRIPTIONS:
+                return ctx.getString(R.string.mobile_notifications_option_all);
+            case MobileNotificationPrefs.MODE_OFF:
+            default:
+                return ctx.getString(R.string.mobile_notifications_option_off);
         }
-        return MobileNotificationPrefs.isBellOnly(ctx)
-                ? ctx.getString(R.string.mobile_notifications_option_bell)
-                : ctx.getString(R.string.mobile_notifications_option_all);
     }
 
     private static String onOffSummary(Context ctx, boolean on) {
@@ -547,25 +552,38 @@ public final class MobileSettingsRows {
     }
 
     private static void showNotificationsToggle(Activity context) {
+        final int[] modes = {
+                MobileNotificationPrefs.MODE_BELL_ONLY,
+                MobileNotificationPrefs.MODE_COMMENTS_ONLY,
+                MobileNotificationPrefs.MODE_ALL_SUBSCRIPTIONS,
+                MobileNotificationPrefs.MODE_OFF,
+        };
         String[] labels = {
-                context.getString(R.string.mobile_notifications_option_all),
                 context.getString(R.string.mobile_notifications_option_bell),
+                context.getString(R.string.mobile_notifications_option_comments),
+                context.getString(R.string.mobile_notifications_option_all),
                 context.getString(R.string.mobile_notifications_option_off),
         };
-        boolean enabled = MobileNotificationPrefs.isEnabled(context);
-        int checked = !enabled ? 2 : (MobileNotificationPrefs.isBellOnly(context) ? 1 : 0);
+        int prevMode = MobileNotificationPrefs.getMode(context);
+        int checked = 3;
+        for (int i = 0; i < modes.length; i++) {
+            if (modes[i] == prevMode) {
+                checked = i;
+                break;
+            }
+        }
         OfflineDialogs.builder(context)
                 .setTitle(R.string.mobile_notifications_title)
                 .setSingleChoiceItems(labels, checked, (dialog, which) -> {
-                    boolean turnOn = which != 2;
+                    int nextMode = (which >= 0 && which < modes.length) ? modes[which] : MobileNotificationPrefs.MODE_OFF;
+                    boolean turnOn = nextMode != MobileNotificationPrefs.MODE_OFF;
                     dialog.dismiss();
-                    if (turnOn) {
-                        MobileNotificationPrefs.setBellOnly(context, which == 1);
-                    }
-                    MobileNotificationPrefs.setEnabled(context, turnOn);
+                    MobileNotificationPrefs.setMode(context, nextMode);
                     MobileNotificationPrefs.setPrompted(context);
                     NotificationPollWorker.schedule(context);
-                    if (turnOn && !enabled) {
+                    if (!turnOn) {
+                        com.liskovsoft.smartyoutubetv2.mobile.notifications.UploadNotifier.cancelUploadNotifications(context);
+                    } else if (prevMode == MobileNotificationPrefs.MODE_OFF) {
                         requestPostNotificationsPermission(context);
                     }
                     notifySettingsChanged(context);

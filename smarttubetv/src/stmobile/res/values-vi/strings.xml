@@ -141,7 +141,12 @@
     <string name="mobile_notifications_option_on">Bật</string>
     <string name="mobile_notifications_option_off">Tắt</string>
     <string name="mobile_notifications_option_all">Tất cả kênh đăng ký &amp; bình luận</string>
-    <string name="mobile_notifications_option_bell">Chỉ kênh bật chuông &amp; bình luận</string>
+    <string name="mobile_notifications_option_bell">Chỉ kênh bật chuông \"Tất cả\" &amp; bình luận</string>
+    <string name="mobile_notifications_option_comments">Chỉ bình luận &amp; trả lời</string>
+    <string name="mobile_notifications_prompt_title">Bật thông báo chuông &amp; bình luận?</string>
+    <string name="mobile_notifications_prompt_message">TubeTube chỉ báo khi có trả lời bình luận hoặc video mới từ các kênh bạn chủ động bật chuông \"Tất cả\" (không báo tràn lan mọi kênh chỉ đăng ký). Bạn có thể đổi hoặc tắt bất cứ lúc nào trong Cài đặt → Thông báo.</string>
+    <string name="mobile_notifications_prompt_yes">Bật</string>
+    <string name="mobile_notifications_prompt_no">Để sau</string>
     <string name="mobile_hide_shorts_title">Ẩn Shorts</string>
     <string name="mobile_hide_shorts_on">Bật: ẩn Shorts khỏi Trang chủ, Tìm kiếm và Kênh</string>
     <string name="mobile_hide_shorts_off">Tắt: hiển thị Shorts bình thường</string>

@@ -593,6 +593,10 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
                 },
                 () -> {
                     if (!isAdded()) return;
+                    // Merely subscribing (without explicitly ringing the bell) or unsubscribing
+                    // must NOT activate "All" push notifications for this channel.
+                    com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileNotificationPrefs
+                            .setExplicitChannelBellState(getContext(), channelId, false);
                     MessageHelpers.showMessage(getContext(), getString(
                             nextSubscribed ? R.string.subscribed_to_channel : R.string.unsubscribed_from_channel));
                 });
@@ -635,6 +639,11 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
                     if (selected[0] >= 0 && selected[0] < mNotificationStates.size()) {
                         NotificationState state = mNotificationStates.get(selected[0]);
+                        String chId = mPresenter != null ? mPresenter.getChannelId() : null;
+                        if (chId != null) {
+                            com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileNotificationPrefs
+                                    .setExplicitChannelBellState(appCtx, chId, selected[0] == 0);
+                        }
                         MediaServiceManager.instance().setNotificationState(state,
                                 e -> MessageHelpers.showMessage(appCtx, failedMsg));
                     }

@@ -2251,6 +2251,10 @@ public class MobilePlaybackFragment extends PlaybackFragment {
                 .setSingleChoiceItems(titles, checked, (dialog, which) -> selected[0] = which)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
                     if (selected[0] >= 0 && selected[0] < states.size()) {
+                        if (video.channelId != null) {
+                            com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileNotificationPrefs
+                                    .setExplicitChannelBellState(activity, video.channelId, selected[0] == 0);
+                        }
                         MediaServiceManager.instance().setNotificationState(states.get(selected[0]),
                                 e -> MessageHelpers.showMessage(activity,
                                         activity.getString(R.string.mobile_notifications_update_failed)));

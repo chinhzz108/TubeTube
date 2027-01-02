@@ -55,6 +55,13 @@ public final class NotificationLiveRefresher {
 
     public static void refreshAsync(@NonNull Context context, @Nullable Callback cb) {
         final Context app = context.getApplicationContext();
+        // Never scrape the Subscriptions feed into local Notification history unless the user
+        // explicitly opted into "All subscriptions" mode (prevents flooding the Bell tab with
+        // uploads from channels where the bell wasn't enabled).
+        if (MobileNotificationPrefs.getMode(app) != MobileNotificationPrefs.MODE_ALL_SUBSCRIPTIONS) {
+            notifyDone(cb, false);
+            return;
+        }
         ServiceManager service = YouTubeServiceManager.instance();
         if (service.getSignInService() == null || !service.getSignInService().isSigned()) {
             notifyDone(cb, false);

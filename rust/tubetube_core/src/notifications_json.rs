@@ -18,6 +18,8 @@ pub const FLAG_UNREAD: u8 = 1;
 pub const FLAG_COMMENT: u8 = 2;
 pub const FLAG_LIVE: u8 = 4;
 pub const FLAG_HEART_OR_MENTION: u8 = 8;
+pub const FLAG_RECOMMENDED: u8 = 16;
+pub const FLAG_SHORTS: u8 = 32;
 
 pub const MAX_NOTIFICATIONS: usize = 200;
 const MAX_JSON_INPUT_BYTES: usize = 6 * 1024 * 1024;
@@ -283,6 +285,10 @@ fn parse_navigation_endpoint(slice: &[u8], item: &mut BellNotification) {
                 continue;
             }
             sc.skip_ws();
+            if key == b"reelWatchEndpoint" {
+                item.flags |= FLAG_SHORTS;
+                continue;
+            }
             if sc.peek() != Some(b'"') {
                 continue;
             }
@@ -310,6 +316,9 @@ fn parse_navigation_endpoint(slice: &[u8], item: &mut BellNotification) {
                 }
                 b"url" => {
                     if let Some(Some(url)) = sc.read_string_opt() {
+                        if url.contains("/shorts/") {
+                            item.flags |= FLAG_SHORTS;
+                        }
                         if item.video_id.is_empty() {
                             if let Some(vid) = extract_query_param(&url, "v=") {
                                 item.video_id = vid;
@@ -366,6 +375,36 @@ fn classify_notification_flags(item: &mut BellNotification) {
         || folded.contains("cong chieu")
     {
         item.flags |= FLAG_LIVE;
+    }
+    if folded.contains("#shorts") || folded.contains("video ngan") {
+        item.flags |= FLAG_SHORTS;
+    }
+    if item.flags & FLAG_COMMENT == 0
+        && (folded.contains("de xuat")
+            || folded.contains("danh cho ban")
+            || folded.contains("vi ban da xem")
+            || folded.contains("co the ban thich")
+            || folded.contains("goi y cho ban")
+            || folded.contains("thinh hanh")
+            || folded.contains("kham pha")
+            || folded.contains("ban da bo lo")
+            || folded.contains("tong hop")
+            || folded.contains("bai dang")
+            || folded.contains("cong dong")
+            || folded.contains("da chia se bai dang")
+            || folded.contains("recommended")
+            || folded.contains("for you")
+            || folded.contains("because you watched")
+            || folded.contains("you might like")
+            || folded.contains("suggested for you")
+            || folded.contains("trending")
+            || folded.contains("you missed")
+            || folded.contains("popular now")
+            || folded.contains("shared a post")
+            || folded.contains("community post")
+            || folded.contains("digest"))
+    {
+        item.flags |= FLAG_RECOMMENDED;
     }
 }
 
@@ -605,5 +644,41 @@ mod tests {
         deep.extend_from_slice(br#""notificationId":"ok""#);
         deep.extend(std::iter::repeat(b'}').take(2_000));
         let _ = parse_notifications_flat(&deep);
+    }
+
+    #[test]
+    fn flags_recommended_spam_and_shorts_notifications() {
+        let json = r#"{
+            "items":[
+                {"notificationRenderer":{
+                    "notificationId":"REC_1",
+                    "read":false,
+                    "shortMessage":{"simpleText":"Đề xuất cho bạn: Top 10 bàn thắng đẹp"},
+                    "sentTimeText":{"simpleText":"10 phút trước"},
+                    "navigationEndpoint":{"watchEndpoint":{"videoId":"rec12345678"}}
+                }},
+                {"notificationRenderer":{
+                    "notificationId":"SHORTS_1",
+                    "read":false,
+                    "shortMessage":{"simpleText":"Kênh A đã tải lên: Mẹo hay"},
+                    "sentTimeText":{"simpleText":"5 phút trước"},
+                    "navigationEndpoint":{"reelWatchEndpoint":{"videoId":"sht12345678"}}
+                }},
+                {"notificationRenderer":{
+                    "notificationId":"CMT_1",
+                    "read":false,
+                    "shortMessage":{"simpleText":"An đã trả lời bình luận của bạn về bài đăng này"},
+                    "sentTimeText":{"simpleText":"2 phút trước"},
+                    "navigationEndpoint":{"watchEndpoint":{"videoId":"cmt12345678"}}
+                }}
+            ]
+        }"#.as_bytes();
+        let page = parse_notifications(json);
+        assert_eq!(page.items.len(), 3);
+        assert_ne!(page.items[0].flags & FLAG_RECOMMENDED, 0);
+        assert_eq!(page.items[0].flags & FLAG_COMMENT, 0);
+        assert_ne!(page.items[1].flags & FLAG_SHORTS, 0);
+        assert_ne!(page.items[2].flags & FLAG_COMMENT, 0);
+        assert_eq!(page.items[2].flags & FLAG_RECOMMENDED, 0);
     }
 }

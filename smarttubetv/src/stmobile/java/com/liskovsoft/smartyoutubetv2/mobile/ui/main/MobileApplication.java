@@ -320,7 +320,10 @@ public class MobileApplication extends MainApplication {
         // YouTube's notifications inbox endpoint is dead (HTTP 400 -> "Can't load content"), so the
         // Notifications tab shows the uploads the upload-notifications poll has picked up instead.
         // Set before super.onCreate() so it's in place before BrowsePresenter is ever created.
-        BrowsePresenter.sNotificationsSource = () -> MobileNotificationPrefs.getHistory(this);
+        BrowsePresenter.sNotificationsSource = () ->
+                MobileNotificationPrefs.getMode(this) == MobileNotificationPrefs.MODE_ALL_SUBSCRIPTIONS
+                        ? MobileNotificationPrefs.getHistory(this)
+                        : java.util.Collections.emptyList();
         // Ensure GlobalPreferences singleton & process-wide runtime hooks are ALWAYS initialized
         // in Application.onCreate() — not only in SplashPresenter.runOnceTasks() — so Android
         // process death restoration from Recents directly onto Browse/Playback/Channel never

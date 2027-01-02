@@ -30,6 +30,14 @@ import java.util.concurrent.atomic.AtomicLong;
  * split churn while automatically migrating legacy SharedPreferences data on first read.
  */
 public final class MobileNotificationPrefs {
+    public static final int MODE_OFF = 0;
+    /** Default when enabled: only channels with Bell="All" + comment replies/mentions (zero non-bell/recommended spam). */
+    public static final int MODE_BELL_ONLY = 1;
+    /** Comment replies, hearts & mentions only (never pushes upload notifications). */
+    public static final int MODE_COMMENTS_ONLY = 2;
+    /** Explicit opt-in: all subscribed channel uploads + comments (still strips algorithmic recommended spam). */
+    public static final int MODE_ALL_SUBSCRIPTIONS = 3;
+
     private static final String PREFS_NAME = "mobile_notification_prefs";
     private static final String CACHE_KEY_HISTORY = "notifications_history";
     private static final String SEEN_VAULT_FILE = "notifications_seen.ttns";
@@ -37,6 +45,10 @@ public final class MobileNotificationPrefs {
     private static final Charset UTF_8 = Charset.forName("UTF-8");
     private static final String KEY_ENABLED = "enabled";
     private static final String KEY_BELL_ONLY = "bell_only";
+    private static final String KEY_MODE = "notif_mode_v2";
+    private static final String KEY_MIGRATED_BELL_DEFAULT_V2 = "migrated_bell_default_v2";
+    private static final String KEY_EXPLICIT_BELL_ALL = "explicit_bell_all_channels";
+    private static final String KEY_EXPLICIT_BELL_MUTED = "explicit_bell_muted_channels";
     private static final String KEY_BELL_SEEDED = "bell_seeded";
     private static final String KEY_PROMPTED = "prompted";
     private static final String KEY_SEEN = "seen_ids";
@@ -58,20 +70,132 @@ public final class MobileNotificationPrefs {
         return sAccountEpoch.get();
     }
 
+    /**
+     * One-time migration for existing installs where tapping "Turn on" on the old prompt silently
+     * enabled "All subscriptions" ({@code enabled=true, bell_only=false}) and flooded the phone
+     * with non-bell channel uploads. Safely moves existing installs to {@link #MODE_BELL_ONLY}
+     * and clears the old subscription-dump history so only real Bell channels & comments alert.
+     */
+    public static int getMode(Context context) {
+        SharedPreferences p = prefs(context);
+        if (!p.getBoolean(KEY_MIGRATED_BELL_DEFAULT_V2, false)) {
+            synchronized (HISTORY_LOCK) {
+                if (!p.getBoolean(KEY_MIGRATED_BELL_DEFAULT_V2, false)) {
+                    boolean legacyEnabled = p.getBoolean(KEY_ENABLED, false);
+                    int migratedMode = legacyEnabled ? MODE_BELL_ONLY : MODE_OFF;
+                    p.edit()
+                            .putInt(KEY_MODE, migratedMode)
+                            .putBoolean(KEY_ENABLED, migratedMode != MODE_OFF)
+                            .putBoolean(KEY_BELL_ONLY, migratedMode == MODE_BELL_ONLY || migratedMode == MODE_COMMENTS_ONLY)
+                            .putBoolean(KEY_MIGRATED_BELL_DEFAULT_V2, true)
+                            .remove(KEY_HISTORY)
+                            .apply();
+                    if (migratedMode != MODE_ALL_SUBSCRIPTIONS) {
+                        // Drop old non-bell subscription dump from local history cache.
+                        RustFeedCache.clear(context, CACHE_KEY_HISTORY);
+                    }
+                }
+            }
+        }
+        int mode = p.getInt(KEY_MODE, MODE_OFF);
+        if (mode < MODE_OFF || mode > MODE_ALL_SUBSCRIPTIONS) {
+            return MODE_OFF;
+        }
+        return mode;
+    }
+
+    public static void setMode(Context context, int mode) {
+        int clamped = (mode >= MODE_OFF && mode <= MODE_ALL_SUBSCRIPTIONS) ? mode : MODE_OFF;
+        prefs(context).edit()
+                .putInt(KEY_MODE, clamped)
+                .putBoolean(KEY_ENABLED, clamped != MODE_OFF)
+                .putBoolean(KEY_BELL_ONLY, clamped == MODE_BELL_ONLY || clamped == MODE_COMMENTS_ONLY)
+                .putBoolean(KEY_MIGRATED_BELL_DEFAULT_V2, true)
+                .apply();
+        if (clamped != MODE_ALL_SUBSCRIPTIONS) {
+            synchronized (HISTORY_LOCK) {
+                RustFeedCache.clear(context, CACHE_KEY_HISTORY);
+            }
+        }
+    }
+
     public static boolean isEnabled(Context context) {
-        return prefs(context).getBoolean(KEY_ENABLED, false);
+        return getMode(context) != MODE_OFF;
     }
 
     public static void setEnabled(Context context, boolean enabled) {
-        prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply();
+        if (!enabled) {
+            setMode(context, MODE_OFF);
+        } else {
+            int cur = getMode(context);
+            setMode(context, cur == MODE_OFF ? MODE_BELL_ONLY : cur);
+        }
     }
 
     public static boolean isBellOnly(Context context) {
-        return prefs(context).getBoolean(KEY_BELL_ONLY, false);
+        int mode = getMode(context);
+        return mode == MODE_BELL_ONLY || mode == MODE_COMMENTS_ONLY;
     }
 
     public static void setBellOnly(Context context, boolean bellOnly) {
-        prefs(context).edit().putBoolean(KEY_BELL_ONLY, bellOnly).apply();
+        if (getMode(context) != MODE_OFF) {
+            setMode(context, bellOnly ? MODE_BELL_ONLY : MODE_ALL_SUBSCRIPTIONS);
+        } else {
+            prefs(context).edit()
+                    .putBoolean(KEY_BELL_ONLY, bellOnly)
+                    .putBoolean(KEY_MIGRATED_BELL_DEFAULT_V2, true)
+                    .apply();
+        }
+    }
+
+    /**
+     * Records an explicit per-channel Bell choice made by the user in TubeTube (channel page or
+     * player bell dialog, or unsubscribe), overriding upstream MediaServiceCore's like-count bug.
+     */
+    public static void setExplicitChannelBellState(Context context, String channelId, boolean bellAll) {
+        if (context == null || TextUtils.isEmpty(channelId)) {
+            return;
+        }
+        synchronized (HISTORY_LOCK) {
+            SharedPreferences p = prefs(context);
+            java.util.Set<String> allSet = new java.util.HashSet<>(p.getStringSet(KEY_EXPLICIT_BELL_ALL, java.util.Collections.emptySet()));
+            java.util.Set<String> mutedSet = new java.util.HashSet<>(p.getStringSet(KEY_EXPLICIT_BELL_MUTED, java.util.Collections.emptySet()));
+            if (bellAll) {
+                allSet.add(channelId);
+                mutedSet.remove(channelId);
+            } else {
+                allSet.remove(channelId);
+                mutedSet.add(channelId);
+            }
+            p.edit()
+                    .putStringSet(KEY_EXPLICIT_BELL_ALL, allSet)
+                    .putStringSet(KEY_EXPLICIT_BELL_MUTED, mutedSet)
+                    .apply();
+        }
+    }
+
+    /**
+     * Returns {@code Boolean.TRUE} if the user explicitly set Bell="All" for {@code channelId},
+     * {@code Boolean.FALSE} if explicitly set to Personalized/None or unsubscribed, or {@code null}
+     * if no explicit per-channel preference has been recorded locally yet.
+     */
+    @androidx.annotation.Nullable
+    public static Boolean getExplicitChannelBellState(Context context, String channelId) {
+        if (context == null || TextUtils.isEmpty(channelId)) {
+            return null;
+        }
+        synchronized (HISTORY_LOCK) {
+            SharedPreferences p = prefs(context);
+            java.util.Set<String> allSet = p.getStringSet(KEY_EXPLICIT_BELL_ALL, null);
+            if (allSet != null && allSet.contains(channelId)) {
+                return Boolean.TRUE;
+            }
+            java.util.Set<String> mutedSet = p.getStringSet(KEY_EXPLICIT_BELL_MUTED, null);
+            if (mutedSet != null && mutedSet.contains(channelId)) {
+                return Boolean.FALSE;
+            }
+            return null;
+        }
     }
 
     public static boolean wasPrompted(Context context) {
@@ -192,6 +316,8 @@ public final class MobileNotificationPrefs {
                     .remove(KEY_SEEN)
                     .remove(KEY_BELL_SEEN)
                     .remove(KEY_HISTORY)
+                    .remove(KEY_EXPLICIT_BELL_ALL)
+                    .remove(KEY_EXPLICIT_BELL_MUTED)
                     .putBoolean(KEY_BELL_SEEDED, false)
                     .putBoolean(KEY_UNREAD, false)
                     .apply();

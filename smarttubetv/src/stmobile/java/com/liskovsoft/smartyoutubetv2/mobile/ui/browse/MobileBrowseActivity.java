@@ -188,7 +188,8 @@ public class MobileBrowseActivity extends MobileActivity {
                 .setMessage(R.string.mobile_notifications_prompt_message)
                 .setPositiveButton(R.string.mobile_notifications_prompt_yes, (dialog, which) -> {
                     MobileNotificationPrefs.setPrompted(this);
-                    MobileNotificationPrefs.setEnabled(this, true);
+                    // Default to strict Bell-Only + Comment replies so merely subscribing never spams alerts.
+                    MobileNotificationPrefs.setMode(this, MobileNotificationPrefs.MODE_BELL_ONLY);
                     NotificationPollWorker.schedule(this);
                 })
                 .setNegativeButton(R.string.mobile_notifications_prompt_no, (dialog, which) ->

@@ -37,8 +37,39 @@ public final class UploadNotifier {
     private static final String GROUP_KEY = "com.liskovsoft.smartyoutubetv2.mobile.UPLOADS";
     /** Fixed id for the group-summary notification (kept clear of any per-video id). */
     private static final int SUMMARY_ID = 1;
+    private static final int MAX_CHILDREN_PER_BATCH = NotificationFilterPolicy.MAX_PUSH_PER_POLL;
 
     private UploadNotifier() {}
+
+    /** Clears only TubeTube's upload/bell notifications (never touches media playback or download notifications). */
+    public static void cancelUploadNotifications(Context context) {
+        if (context == null) {
+            return;
+        }
+        try {
+            NotificationManagerCompat compat = NotificationManagerCompat.from(context);
+            compat.cancel(SUMMARY_ID);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    android.service.notification.StatusBarNotification[] active = nm.getActiveNotifications();
+                    if (active != null) {
+                        for (android.service.notification.StatusBarNotification sbn : active) {
+                            Notification n = sbn.getNotification();
+                            if (n == null) continue;
+                            boolean sameChannel = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                                    && CHANNEL_ID.equals(n.getChannelId());
+                            boolean sameGroup = GROUP_KEY.equals(n.getGroup());
+                            if (sameChannel || sameGroup || sbn.getId() == SUMMARY_ID) {
+                                nm.cancel(sbn.getTag(), sbn.getId());
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
 
     /** Post grouped notifications for real YouTube Bell Inbox items (comment replies, mentions, bell uploads). */
     public static void notifyBellItems(Context context, List<MobileNotificationsParser.BellItem> items) {
@@ -56,6 +87,9 @@ public final class UploadNotifier {
             }
             valid.add(item);
             lines.add(item.message);
+            if (valid.size() >= MAX_CHILDREN_PER_BATCH) {
+                break;
+            }
         }
         int posted = valid.size();
         if (posted == 0) {
@@ -81,10 +115,13 @@ public final class UploadNotifier {
                         .setContentTitle(title)
                         .setContentText(item.message)
                         .setStyle(new NotificationCompat.BigTextStyle().bigText(item.message))
+                        .setOnlyAlertOnce(true)
                         .setAutoCancel(true)
                         .setContentIntent(pi);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && posted > 1) {
-                    b.setGroup(GROUP_KEY);
+                    // Only the single summary alerts — prevents repeated dings when 2-3 alerts arrive together.
+                    b.setGroup(GROUP_KEY)
+                            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY);
                 }
                 safeNotify(manager, id, b.build());
             }
@@ -100,10 +137,13 @@ public final class UploadNotifier {
                     .setContentTitle(context.getString(R.string.header_notifications))
                     .setContentText(context.getResources().getQuantityString(R.plurals.mobile_uploads_summary_text, posted, posted))
                     .setStyle(style)
+                    .setOnlyAlertOnce(true)
                     .setAutoCancel(true)
                     .setContentIntent(appIntent(context));
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                summary.setGroup(GROUP_KEY).setGroupSummary(true);
+                summary.setGroup(GROUP_KEY)
+                        .setGroupSummary(true)
+                        .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY);
             }
             safeNotify(manager, SUMMARY_ID, summary.build());
         }
@@ -129,6 +169,9 @@ public final class UploadNotifier {
                     ? item.getTitle() : context.getString(R.string.mobile_uploads_new_video);
             CharSequence channel = item.getSecondTitle() != null ? item.getSecondTitle() : item.getAuthor();
             lines.add(TextUtils.isEmpty(channel) ? title : title + " — " + channel);
+            if (valid.size() >= MAX_CHILDREN_PER_BATCH) {
+                break;
+            }
         }
 
         int posted = valid.size();
@@ -151,10 +194,12 @@ public final class UploadNotifier {
                         .setSmallIcon(R.drawable.ic_notification_small)
                         .setContentTitle(title)
                         .setContentText(channel)
+                        .setOnlyAlertOnce(true)
                         .setAutoCancel(true)
                         .setContentIntent(videoIntent(context, videoId, id));
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && posted > 1) {
-                    b.setGroup(GROUP_KEY);
+                    b.setGroup(GROUP_KEY)
+                            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY);
                 }
                 safeNotify(manager, id, b.build());
             }
@@ -171,10 +216,13 @@ public final class UploadNotifier {
                     .setContentTitle(context.getString(R.string.mobile_uploads_summary_title))
                     .setContentText(context.getResources().getQuantityString(R.plurals.mobile_uploads_summary_text, posted, posted))
                     .setStyle(style)
+                    .setOnlyAlertOnce(true)
                     .setAutoCancel(true)
                     .setContentIntent(appIntent(context));
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                summary.setGroup(GROUP_KEY).setGroupSummary(true);
+                summary.setGroup(GROUP_KEY)
+                        .setGroupSummary(true)
+                        .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY);
             }
             safeNotify(manager, SUMMARY_ID, summary.build());
         }

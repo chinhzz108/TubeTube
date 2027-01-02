@@ -29,6 +29,8 @@ public final class MobileNotificationsParser {
     public static final int FLAG_COMMENT = 2;
     public static final int FLAG_LIVE = 4;
     public static final int FLAG_HEART_OR_MENTION = 8;
+    public static final int FLAG_RECOMMENDED = 16;
+    public static final int FLAG_SHORTS = 32;
 
     public static final int FILTER_ALL = 0;
     public static final int FILTER_COMMENTS = 1;
@@ -84,6 +86,14 @@ public final class MobileNotificationsParser {
 
         public boolean isHeartOrMention() {
             return (flags & FLAG_HEART_OR_MENTION) != 0;
+        }
+
+        public boolean isRecommendedOrSpam() {
+            return (flags & FLAG_RECOMMENDED) != 0;
+        }
+
+        public boolean isShorts() {
+            return (flags & FLAG_SHORTS) != 0;
         }
 
         public BellItem withRead() {
@@ -387,6 +397,13 @@ public final class MobileNotificationsParser {
                 || folded.contains("premiere") || folded.contains("dang phat truc tiep")
                 || folded.contains("phat truc tiep") || folded.contains("cong chieu")) {
             flags |= FLAG_LIVE;
+        }
+        if (navBlock.contains("\"reelWatchEndpoint\"") || navUrl.contains("/shorts/")
+                || folded.contains("#shorts") || folded.contains("video ngan")) {
+            flags |= FLAG_SHORTS;
+        }
+        if ((flags & FLAG_COMMENT) == 0 && NotificationFilterPolicy.isRecommendedOrSpamMessage(folded)) {
+            flags |= FLAG_RECOMMENDED;
         }
         return new BellItem(id, msg, sentTime, avatar, thumb, videoId, linkedComment, channelId, hideToken, flags);
     }

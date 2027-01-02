@@ -11,9 +11,11 @@ import androidx.work.WorkManager;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
+import com.liskovsoft.mediaserviceinterfaces.ChannelGroupService;
 import com.liskovsoft.mediaserviceinterfaces.ContentService;
 import com.liskovsoft.mediaserviceinterfaces.MediaItemService;
 import com.liskovsoft.mediaserviceinterfaces.ServiceManager;
+import com.liskovsoft.mediaserviceinterfaces.data.ItemGroup;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata;
@@ -104,13 +106,16 @@ public class NotificationPollWorker extends Worker {
         }
     }
 
+    private static final String NOTIFICATION_STORAGE_GROUP_ID = "1001";
+
     @NonNull
     @Override
     public Result doWork() {
         Context context = getApplicationContext();
         GlobalPreferences.instance(context);
 
-        if (!MobileNotificationPrefs.isEnabled(context)) {
+        int mode = MobileNotificationPrefs.getMode(context);
+        if (mode == MobileNotificationPrefs.MODE_OFF) {
             return Result.success();
         }
         if (MobileDataSaverPrefs.isSystemBackgroundDataRestricted(context)) {
@@ -126,12 +131,18 @@ public class NotificationPollWorker extends Worker {
 
         final long accountEpoch = MobileNotificationPrefs.currentAccountEpoch();
         try {
-            // 1. Check real YouTube Bell Notifications inbox (comment replies, hearts, mentions, bell uploads).
-            if (pollYouTubeBellInbox(context, accountEpoch)) {
+            // 1. Check real YouTube Bell Notifications inbox (comment replies, hearts, mentions,
+            //    and Bell="All" uploads; filters out recommended/personalized/non-bell spam).
+            if (pollYouTubeBellInbox(context, service, mode, accountEpoch)) {
                 return Result.success();
             }
 
-            // 2. Fallback: poll the Subscriptions feed for new uploads.
+            // In Comments-Only mode, never fall back to polling subscription uploads.
+            if (mode == MobileNotificationPrefs.MODE_COMMENTS_ONLY) {
+                return Result.success();
+            }
+
+            // 2. Fallback (only if YouTube Bell API failed): poll the Subscriptions feed.
             MediaGroup group = fetchSubscriptions(service.getContentService());
             if (accountEpoch != MobileNotificationPrefs.currentAccountEpoch()) {
                 Log.d(TAG, "Account switched during upload poll - discarding stale feed");
@@ -155,9 +166,9 @@ public class NotificationPollWorker extends Worker {
 
             LinkedHashSet<String> seen = MobileNotificationPrefs.getSeenIds(context);
 
-            if (!MobileNotificationPrefs.hasHistory(context)) {
-                // Fill the Notifications tab from the current feed without Shorts/Upcoming items
-                // and without flipping the unread dot during initial silent seeding.
+            // Only seed local upload history when user explicitly chose "All subscriptions".
+            // In Bell-Only mode, never dump non-bell subscriptions into the Bell tab!
+            if (mode == MobileNotificationPrefs.MODE_ALL_SUBSCRIPTIONS && !MobileNotificationPrefs.hasHistory(context)) {
                 List<MediaItem> seedItems = new ArrayList<>();
                 for (MediaItem item : items) {
                     if (item != null && item.getVideoId() != null && !item.isShorts() && !item.isUpcoming()) {
@@ -172,7 +183,6 @@ public class NotificationPollWorker extends Worker {
 
             if (seen.isEmpty()) {
                 // First run: record the current state without alerting on the backlog.
-                // Upcoming videos stay unseen so they alert once they're actually available.
                 for (MediaItem item : items) {
                     if (item.isUpcoming()) {
                         currentIds.remove(item.getVideoId());
@@ -184,9 +194,10 @@ public class NotificationPollWorker extends Worker {
             }
 
             List<MediaItem> newItems = new ArrayList<>();
-            boolean bellOnly = MobileNotificationPrefs.isBellOnly(context);
+            boolean bellOnly = (mode == MobileNotificationPrefs.MODE_BELL_ONLY);
             boolean meteredSaver = MobileDataSaverPrefs.isMeteredDataSaverActive(context);
             Map<String, Boolean> bellCache = new HashMap<>();
+            int bellChecksPerformed = 0;
 
             for (MediaItem item : items) {
                 String videoId = item.getVideoId();
@@ -197,15 +208,21 @@ public class NotificationPollWorker extends Worker {
                 if (item.isUpcoming()) {
                     currentIds.remove(videoId); // alert later, when it's out
                 } else if (!item.isShorts()) {
-                    if (bellOnly && meteredSaver) {
-                        // Defer heavy per-video metadata fan-out on metered 4G/5G until unmetered Wi-Fi.
-                        currentIds.remove(videoId);
+                    if (newItems.size() >= NotificationFilterPolicy.MAX_PUSH_PER_POLL) {
+                        // Already reached per-poll push cap; mark remaining items seen so no burst later.
                         continue;
                     }
-                    Boolean wanted = bellOnly ? isBellOnAll(service.getMediaItemService(), item, bellCache) : Boolean.TRUE;
-                    if (wanted == null) {
-                        currentIds.remove(videoId); // couldn't check; retry next poll
-                    } else if (wanted) {
+                    if (bellOnly) {
+                        if (meteredSaver || bellChecksPerformed >= NotificationFilterPolicy.MAX_BELL_CHECKS_PER_POLL) {
+                            // Do NOT accumulate unseen backlog on metered 4G/5G or huge feeds.
+                            continue;
+                        }
+                        Boolean wanted = isBellOnAll(context, service, videoId, item.getChannelId(), item.getAuthor(), bellCache);
+                        bellChecksPerformed++;
+                        if (Boolean.TRUE.equals(wanted)) {
+                            newItems.add(item);
+                        }
+                    } else {
                         newItems.add(item);
                     }
                 }
@@ -239,17 +256,23 @@ public class NotificationPollWorker extends Worker {
 
     /**
      * Polls YouTube's real Bell Notifications inbox (comment replies, mentions, creator hearts,
-     * and bell channel uploads). Returns {@code true} when YouTube's bell inbox responded with
-     * items so duplicate alerts aren't also emitted from the Subscriptions fallback poll.
+     * and bell channel uploads). Strictly filters out YouTube's algorithmic recommended/suggested
+     * spam, Shorts pushes, stale backlog items, and (in Bell-Only mode) uploads from channels
+     * whose bell is NOT explicitly on "All".
      */
-    private boolean pollYouTubeBellInbox(Context context, long accountEpoch) {
+    private boolean pollYouTubeBellInbox(Context context, ServiceManager service, int mode, long accountEpoch) {
         try {
             MobileNotificationsLoader.InboxResult inbox = MobileNotificationsLoader.fetchInboxSync(
                     context, null, MobileNotificationsLoader.isVietnamese(context));
-            if (!inbox.fromYouTubeBell || inbox.items.isEmpty()) {
+            if (!inbox.fromYouTubeBell) {
                 return false;
             }
             if (accountEpoch != MobileNotificationPrefs.currentAccountEpoch()) {
+                return true;
+            }
+            if (inbox.items.isEmpty()) {
+                // Valid empty Bell inbox from YouTube: mark seeded and do NOT fall back to Subscriptions!
+                MobileNotificationPrefs.setBellSeeded(context, true);
                 return true;
             }
             LinkedHashSet<String> seen = MobileNotificationPrefs.getBellSeenIds(context);
@@ -263,10 +286,44 @@ public class NotificationPollWorker extends Worker {
                 Log.d(TAG, "Bell inbox first run - seeded %d notification(s)", currentKeys.size());
                 return true;
             }
+
             List<MobileNotificationsParser.BellItem> fresh = new ArrayList<>();
+            Map<String, Boolean> bellCache = new HashMap<>();
+            boolean meteredSaver = MobileDataSaverPrefs.isMeteredDataSaverActive(context);
+            int bellChecksPerformed = 0;
+
             for (MobileNotificationsParser.BellItem item : inbox.items) {
+                if (fresh.size() >= NotificationFilterPolicy.MAX_PUSH_PER_POLL) {
+                    break;
+                }
                 String key = "bell:" + item.id;
-                if (!seen.contains(key) && item.isUnread()) {
+                if (seen.contains(key) || !item.isUnread()) {
+                    continue;
+                }
+                Boolean channelBellAll = null;
+                if (mode == MobileNotificationPrefs.MODE_BELL_ONLY
+                        && !item.isCommentOrReply()
+                        && !item.isRecommendedOrSpam()
+                        && !item.isShorts()
+                        && !item.videoId.isEmpty()
+                        && !NotificationFilterPolicy.isStaleForPush(item.sentTime)) {
+                    // Check local explicit preference first (zero network); only query metadata on unmetered
+                    // network within strict per-poll cap to distinguish Bell="All" from "Personalized".
+                    Boolean explicit = !item.channelId.isEmpty()
+                            ? MobileNotificationPrefs.getExplicitChannelBellState(context, item.channelId)
+                            : null;
+                    if (explicit != null) {
+                        channelBellAll = explicit;
+                    } else if (!meteredSaver && bellChecksPerformed < NotificationFilterPolicy.MAX_BELL_CHECKS_PER_POLL) {
+                        channelBellAll = isBellOnAll(context, service, item.videoId, item.channelId, null, bellCache);
+                        bellChecksPerformed++;
+                    } else {
+                        // On metered data saver, check local NotificationStorage only (zero network).
+                        int likeCount = getNotificationStorageLikeCount(service, item.channelId);
+                        channelBellAll = (likeCount == -1);
+                    }
+                }
+                if (NotificationFilterPolicy.shouldPushBellItem(mode, item, channelBellAll)) {
                     fresh.add(item);
                 }
             }
@@ -274,7 +331,7 @@ public class NotificationPollWorker extends Worker {
                 return true;
             }
             if (!fresh.isEmpty()) {
-                Log.d(TAG, "Posting %d new YouTube Bell notification(s)", fresh.size());
+                Log.d(TAG, "Posting %d filtered YouTube Bell notification(s)", fresh.size());
                 UploadNotifier.notifyBellItems(context, fresh);
                 MobileNotificationPrefs.markHasUnread(context);
             }
@@ -287,48 +344,101 @@ public class NotificationPollWorker extends Worker {
     }
 
     /**
-     * Whether the item's channel has its bell on "All". Null if it couldn't be checked.
-     * The answer is cached for this poll only, so bell changes apply on the next one.
+     * Checks whether the channel's bell is genuinely set to "All", defending against upstream
+     * MediaServiceCore's {@code NotificationStorage.setLike()} quirk (which inserts liked channels
+     * with {@code likeCount >= 1} into group {@code 1001} and falsely makes index 0 look selected).
      */
-    private static Boolean isBellOnAll(MediaItemService itemService, MediaItem item, Map<String, Boolean> cache) {
-        String key = item.getChannelId() != null ? item.getChannelId() : item.getAuthor();
-        Boolean result = key != null ? cache.get(key) : null;
-
-        if (result != null) {
-            return result;
+    private static Boolean isBellOnAll(
+            Context context,
+            ServiceManager service,
+            String videoId,
+            String channelId,
+            String authorFallback,
+            Map<String, Boolean> cache) {
+        String cacheKey = (channelId != null && !channelId.isEmpty()) ? channelId : authorFallback;
+        if (cacheKey != null) {
+            Boolean cached = cache.get(cacheKey);
+            if (cached != null) {
+                return cached;
+            }
         }
 
+        if (channelId != null && !channelId.isEmpty()) {
+            Boolean explicit = MobileNotificationPrefs.getExplicitChannelBellState(context, channelId);
+            if (explicit != null) {
+                if (cacheKey != null) cache.put(cacheKey, explicit);
+                return explicit;
+            }
+        }
+
+        Boolean result = null;
         try {
-            MediaItemMetadata metadata = itemService.getMetadata(item.getVideoId());
+            MediaItemService itemService = service.getMediaItemService();
+            MediaItemMetadata metadata = itemService != null ? itemService.getMetadata(videoId) : null;
             if (metadata == null) {
                 return null;
             }
-            result = isAllSelected(metadata.getNotificationStates());
+            String resolvedChannelId = (channelId != null && !channelId.isEmpty())
+                    ? channelId : metadata.getChannelId();
+            if (resolvedChannelId != null && !resolvedChannelId.isEmpty()) {
+                Boolean explicit = MobileNotificationPrefs.getExplicitChannelBellState(context, resolvedChannelId);
+                if (explicit != null) {
+                    if (cacheKey != null) cache.put(cacheKey, explicit);
+                    cache.put(resolvedChannelId, explicit);
+                    return explicit;
+                }
+            }
+            int storageLikeCount = getNotificationStorageLikeCount(service, resolvedChannelId);
+            result = evaluateNotificationStates(metadata.getNotificationStates(), storageLikeCount);
+            if (resolvedChannelId != null && !resolvedChannelId.isEmpty()) {
+                cache.put(resolvedChannelId, result);
+            }
         } catch (Exception e) {
             Log.e(TAG, "Bell check failed: %s", e.getMessage());
             return null;
         }
 
-        if (key != null) {
-            cache.put(key, result);
+        if (cacheKey != null) {
+            cache.put(cacheKey, result);
         }
 
         return result;
     }
 
+    private static int getNotificationStorageLikeCount(ServiceManager service, String channelId) {
+        if (service == null || channelId == null || channelId.isEmpty()) {
+            return Integer.MIN_VALUE;
+        }
+        try {
+            ChannelGroupService cgs = service.getChannelGroupService();
+            ItemGroup notifGroup = cgs != null ? cgs.findChannelGroupById(NOTIFICATION_STORAGE_GROUP_ID) : null;
+            ItemGroup.Item entry = notifGroup != null ? notifGroup.findItem(channelId) : null;
+            return entry != null ? entry.getLikeCount() : Integer.MIN_VALUE;
+        } catch (Throwable ignored) {
+            return Integer.MIN_VALUE;
+        }
+    }
+
     /**
-     * The states are ordered All, Personalised, None. The service layer reports a bell set to
-     * "All" outside this app as not selected, flipping it to "None" the moment "All" is queried.
-     * So the other two must be read first; the order of these calls matters.
+     * Evaluates the 3 YouTube notification states [All, Personalized, None] carefully preserving
+     * call order (reading states 1 and 2 before 0) while rejecting like-count false positives.
      */
-    private static boolean isAllSelected(List<NotificationState> states) {
-        if (states == null || states.size() != 3
-                || states.get(1).isSelected() || states.get(2).isSelected()) {
+    private static boolean evaluateNotificationStates(List<NotificationState> states, int storageLikeCount) {
+        if (storageLikeCount == -1) {
+            return true;
+        }
+        if (storageLikeCount >= 0) {
             return false;
         }
-
-        // Either selected in this app, or the query just flipped it to "None".
-        return states.get(0).isSelected() || states.get(2).isSelected();
+        if (states == null || states.size() != 3
+                || states.get(0) == null || states.get(1) == null || states.get(2) == null) {
+            return false;
+        }
+        boolean s1 = states.get(1).isSelected();
+        boolean s2Before = states.get(2).isSelected();
+        boolean s0 = !s1 && !s2Before && states.get(0).isSelected();
+        boolean s2After = !s1 && !s2Before && states.get(2).isSelected();
+        return NotificationFilterPolicy.resolveBellIsAll(null, storageLikeCount, s0, s1, s2Before, s2After);
     }
 
     private static List<Video> toVideos(List<MediaItem> items) {

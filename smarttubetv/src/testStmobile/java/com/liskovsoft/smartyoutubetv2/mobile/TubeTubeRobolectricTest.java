@@ -125,6 +125,34 @@ public class TubeTubeRobolectricTest {
     }
 
     @Test
+    public void notificationPrefsMigratesLegacyAllSubscriptionsToBellOnlyAndTracksExplicitChannelBell() {
+        Application app = RuntimeEnvironment.getApplication();
+        // Simulate legacy install where tapping "Turn on" left enabled=true, bell_only=false
+        app.getSharedPreferences("mobile_notification_prefs", Application.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .putBoolean("enabled", true)
+                .putBoolean("bell_only", false)
+                .commit();
+
+        // One-time migration MUST tighten legacy installs to MODE_BELL_ONLY automatically
+        assertEquals(MobileNotificationPrefs.MODE_BELL_ONLY, MobileNotificationPrefs.getMode(app));
+        assertTrue(MobileNotificationPrefs.isEnabled(app));
+        assertTrue(MobileNotificationPrefs.isBellOnly(app));
+
+        // Explicit per-channel Bell state tracking
+        assertNull(MobileNotificationPrefs.getExplicitChannelBellState(app, "UC_TEST_1"));
+        MobileNotificationPrefs.setExplicitChannelBellState(app, "UC_TEST_1", true);
+        assertEquals(Boolean.TRUE, MobileNotificationPrefs.getExplicitChannelBellState(app, "UC_TEST_1"));
+        MobileNotificationPrefs.setExplicitChannelBellState(app, "UC_TEST_1", false);
+        assertEquals(Boolean.FALSE, MobileNotificationPrefs.getExplicitChannelBellState(app, "UC_TEST_1"));
+
+        // Account clear resets explicit per-channel overrides
+        MobileNotificationPrefs.clearSeenIds(app);
+        assertNull(MobileNotificationPrefs.getExplicitChannelBellState(app, "UC_TEST_1"));
+    }
+
+    @Test
     public void textLinksPinsOnlyHandledYoutubeHostsAndRoutesSubdomainsExternally() {
         Application app = RuntimeEnvironment.getApplication();
 
