@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- DesignBookmark Floating Morph-Island Mini-Player:
-     16dp rounded elevated glass pill docked cleanly above the bottom nav bar.
+     16dp rounded elevated liquid-glass pill with rotating chromatic border & live 4-bar equalizer.
      Supports tap/swipe-up to expand and swipe left/right to dismiss. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/mini_player_root"
@@ -51,15 +51,29 @@
                 android:textSize="13.5sp"
                 android:textStyle="bold" />
 
-            <TextView
-                android:id="@+id/mini_player_channel"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textColor="@color/mobile_text_secondary"
-                android:textSize="11.5sp" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <com.liskovsoft.smartyoutubetv2.mobile.ui.base.MiniEqualizerView
+                    android:id="@+id/mini_player_eq"
+                    android:layout_width="16dp"
+                    android:layout_height="12dp"
+                    android:layout_marginEnd="6dp" />
+
+                <TextView
+                    android:id="@+id/mini_player_channel"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/mobile_text_secondary"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <ImageButton
@@ -90,7 +104,7 @@
         android:id="@+id/mini_player_progress"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
-        android:layout_height="2.5dp"
+        android:layout_height="3dp"
         android:max="1000"
         android:progress="0"
         android:progressDrawable="@drawable/bg_mini_progress" />

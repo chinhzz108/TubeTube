@@ -1,5 +1,8 @@
 package com.liskovsoft.smartyoutubetv2.mobile.ui.base;
 
+import android.animation.ObjectAnimator;
+import android.animation.PropertyValuesHolder;
+import android.animation.ValueAnimator;
 import android.graphics.Outline;
 import android.os.Build;
 import android.view.HapticFeedbackConstants;
@@ -13,6 +16,7 @@ import android.view.animation.OvershootInterpolator;
 import androidx.core.view.animation.PathInterpolatorCompat;
 
 import com.liskovsoft.smartyoutubetv2.mobile.nativecore.TubeTubeRustBridge;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDecorPrefs;
 
 /**
  * Shared Kakashi motion curves, hardware-accelerated rounded clipping, tactile press feedback,
@@ -168,31 +172,32 @@ public final class KakashiMotion {
 
     /**
      * DesignBookmark "Like burst" tactile micro-interaction: spring-pops the tapped control
-     * with a crisp haptic tick while staying 100% GPU RenderThread accelerated.
+     * with a crisp haptic tick + chromatic spark burst while staying GPU RenderThread accelerated.
      */
     public static void likeBurst(View view) {
         if (view == null) {
             return;
         }
         hapticTick(view);
+        SparkBurstOverlay.burstFrom(view, null);
         view.animate().cancel();
         view.animate()
-                .scaleX(1.22f)
-                .scaleY(1.22f)
+                .scaleX(1.24f)
+                .scaleY(1.24f)
                 .setDuration(110)
                 .setInterpolator(FAST_OUT_SLOW_IN)
                 .withEndAction(() -> view.animate()
                         .scaleX(1f)
                         .scaleY(1f)
-                        .setDuration(220)
+                        .setDuration(230)
                         .setInterpolator(SOFT_SPRING)
                         .start())
                 .start();
     }
 
     /**
-     * DesignBookmark "Tab pill" sliding indicator: glides the shared frosted capsule horizontally
-     * to align behind {@code targetTab} with spring-deceleration physics.
+     * Liquid-stretch "Tab pill" sliding indicator: glides the shared frosted capsule horizontally
+     * to align behind {@code targetTab} with elastic horizontal stretch during flight.
      */
     public static void slideTabPillTo(View pill, View targetTab, boolean animate) {
         if (pill == null || targetTab == null) {
@@ -209,10 +214,32 @@ public final class KakashiMotion {
             float targetX = parentLeft + targetTab.getLeft() + (tabW - pillW) * 0.5f - pill.getLeft();
             pill.setVisibility(View.VISIBLE);
             pill.animate().cancel();
-            if (!animate) {
+            boolean vibrant = pill.getContext() != null
+                    && KakashiPaletteEngine.shouldAnimateVibrant(
+                            MobileDecorPrefs.getMotionLevel(pill.getContext()),
+                            KakashiPaletteEngine.areSystemAnimatorsEnabled());
+            if (!animate || !KakashiPaletteEngine.areSystemAnimatorsEnabled()) {
                 pill.setTranslationX(targetX);
                 pill.setScaleX(1f);
+                pill.setScaleY(1f);
+            } else if (vibrant && Math.abs(targetX - pill.getTranslationX()) > 8f) {
+                // Elastic liquid stretch mid-flight, then spring-settle to 1.0x.
+                pill.animate()
+                        .translationX(targetX)
+                        .scaleX(1.22f)
+                        .scaleY(0.92f)
+                        .setDuration(140)
+                        .setInterpolator(FAST_OUT_SLOW_IN)
+                        .withEndAction(() -> pill.animate()
+                                .scaleX(1f)
+                                .scaleY(1f)
+                                .setDuration(170)
+                                .setInterpolator(SOFT_SPRING)
+                                .start())
+                        .start();
             } else {
+                pill.setScaleX(1f);
+                pill.setScaleY(1f);
                 pill.animate()
                         .translationX(targetX)
                         .setDuration(220)
@@ -225,5 +252,67 @@ public final class KakashiMotion {
         } else {
             targetTab.post(apply);
         }
+    }
+
+    /** Subtle 190ms glide-in entrance for freshly scrolling cards (zero layout cost, RenderThread). */
+    public static void animateCardEntrance(View view) {
+        if (view == null || view.getContext() == null) {
+            return;
+        }
+        if (!KakashiPaletteEngine.shouldAnimateVibrant(
+                MobileDecorPrefs.getMotionLevel(view.getContext()),
+                KakashiPaletteEngine.areSystemAnimatorsEnabled())) {
+            return;
+        }
+        float shiftPx = 14f * view.getResources().getDisplayMetrics().density;
+        view.animate().cancel();
+        view.setAlpha(0.76f);
+        view.setTranslationY(shiftPx);
+        view.setScaleX(0.975f);
+        view.setScaleY(0.975f);
+        view.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(190)
+                .setInterpolator(SMOOTH_DECEL)
+                .start();
+    }
+
+    /** Starts or stops a gentle breathing pulse on a discovery emblem (e.g. top-bar theme motif). */
+    public static ObjectAnimator syncBreathingPulse(View view, ObjectAnimator existing, boolean active) {
+        if (view == null) {
+            if (existing != null) existing.cancel();
+            return null;
+        }
+        boolean canRun = active
+                && view.getVisibility() == View.VISIBLE
+                && KakashiPaletteEngine.shouldAnimateVibrant(
+                        MobileDecorPrefs.getMotionLevel(view.getContext()),
+                        KakashiPaletteEngine.areSystemAnimatorsEnabled());
+        if (!canRun) {
+            if (existing != null) {
+                existing.cancel();
+            }
+            view.setScaleX(1f);
+            view.setScaleY(1f);
+            view.setAlpha(1f);
+            return null;
+        }
+        if (existing != null && existing.isRunning()) {
+            return existing;
+        }
+        ObjectAnimator anim = ObjectAnimator.ofPropertyValuesHolder(
+                view,
+                PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.11f, 1f),
+                PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.11f, 1f),
+                PropertyValuesHolder.ofFloat(View.ALPHA, 0.88f, 1f, 0.88f));
+        anim.setDuration(2_600L);
+        anim.setRepeatCount(ValueAnimator.INFINITE);
+        anim.setRepeatMode(ValueAnimator.RESTART);
+        anim.setInterpolator(FAST_OUT_SLOW_IN);
+        anim.start();
+        return anim;
     }
 }

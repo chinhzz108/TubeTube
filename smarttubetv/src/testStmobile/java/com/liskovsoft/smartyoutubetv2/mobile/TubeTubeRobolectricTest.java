@@ -8,10 +8,18 @@ import android.content.pm.PackageManager;
 
 import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineStore;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.SavedVideo;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.AnimatedGradientBorderDrawable;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.AuroraHeaderView;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.MiniEqualizerView;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.TextLinks;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.ModernSeekBar;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileAssetCatalog;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDecorPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileNotificationPrefs;
+
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.view.View;
 
 import androidx.core.content.ContextCompat;
 
@@ -230,8 +238,76 @@ public class TubeTubeRobolectricTest {
         assertEquals(100, resIds.size());
 
         MobileDecorPrefs.setAccentPack(app, MobileDecorPrefs.AccentPack.SHARINGAN);
+        MobileDecorPrefs.setMotionLevel(app, MobileDecorPrefs.MotionLevel.SUBTLE);
         MobileDecorPrefs.setHeaderMotif(app, MobileDecorPrefs.HeaderMotif.ANBU);
         assertEquals(MobileDecorPrefs.AccentPack.SHARINGAN, MobileDecorPrefs.getAccentPack(app));
+        assertEquals(MobileDecorPrefs.MotionLevel.SUBTLE, MobileDecorPrefs.getMotionLevel(app));
         assertEquals(MobileDecorPrefs.HeaderMotif.ANBU, MobileDecorPrefs.getHeaderMotif(app));
+
+        // Every AccentPack's multi-stop banner & pill drawable must inflate cleanly.
+        for (MobileDecorPrefs.AccentPack pack : MobileDecorPrefs.AccentPack.values()) {
+            assertNotNull("Failed to inflate banner for " + pack.id,
+                    ContextCompat.getDrawable(app, pack.bannerResId));
+            assertNotNull("Failed to inflate pill for " + pack.id,
+                    ContextCompat.getDrawable(app, pack.pillResId));
+        }
+    }
+
+    @Test
+    public void auroraMotionViewsRenderCleanlyAndStopAnimatorsWhenPaused() {
+        Application app = RuntimeEnvironment.getApplication();
+        Bitmap bmp = Bitmap.createBitmap(240, 96, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bmp);
+
+        // 1. AuroraHeaderView draws cleanly across all packs & respects pause/OFF
+        AuroraHeaderView aurora = new AuroraHeaderView(app);
+        aurora.measure(
+                View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(96, View.MeasureSpec.EXACTLY));
+        aurora.layout(0, 0, 240, 96);
+        aurora.applyDecor(MobileDecorPrefs.AccentPack.PRISM, MobileDecorPrefs.MotionLevel.VIBRANT);
+        aurora.draw(canvas);
+        aurora.setPaused(true);
+        assertFalse("AuroraHeaderView must not animate while paused", aurora.isAnimating());
+        aurora.applyDecor(MobileDecorPrefs.AccentPack.AURORA, MobileDecorPrefs.MotionLevel.OFF);
+        aurora.draw(canvas);
+        assertFalse("AuroraHeaderView must not animate when MotionLevel is OFF", aurora.isAnimating());
+
+        // 2. AnimatedGradientBorderDrawable draws both rounded-pill and circular modes & stops cleanly
+        AnimatedGradientBorderDrawable border = new AnimatedGradientBorderDrawable(
+                16f, 2f, 0xCC101826, 40, false);
+        border.setBounds(0, 0, 240, 60);
+        border.setPalette(MobileDecorPrefs.AccentPack.PRISM, MobileDecorPrefs.MotionLevel.VIBRANT);
+        border.start();
+        border.draw(canvas);
+        border.stop();
+        assertFalse("AnimatedGradientBorderDrawable must stop when stop() is called", border.isRunning());
+
+        // 3. MiniEqualizerView renders active & idle states and stops cleanly when paused
+        MiniEqualizerView eq = new MiniEqualizerView(app);
+        eq.measure(
+                View.MeasureSpec.makeMeasureSpec(32, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(24, View.MeasureSpec.EXACTLY));
+        eq.layout(0, 0, 32, 24);
+        eq.setPalette(MobileDecorPrefs.AccentPack.AURORA, MobileDecorPrefs.MotionLevel.VIBRANT);
+        eq.setPlaying(true);
+        eq.draw(canvas);
+        eq.setPlaying(false);
+        assertFalse("MiniEqualizerView must stop animating when paused", eq.isAnimating());
+        eq.draw(canvas);
+
+        // 4. ModernSeekBar draws 3-stop neon gradient progress + cached radial halo without error
+        ModernSeekBar seek = new ModernSeekBar(app);
+        seek.setMax(1000);
+        seek.setProgress(420);
+        seek.setSecondaryProgress(780);
+        seek.measure(
+                View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(48, View.MeasureSpec.EXACTLY));
+        seek.layout(0, 0, 240, 48);
+        seek.refreshDecorTheme();
+        seek.draw(canvas);
+
+        bmp.recycle();
     }
 }

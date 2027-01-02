@@ -473,8 +473,9 @@
     <string name="mobile_settings_advanced_summary">Language, player tuning, network &amp; backup</string>
 
     <!-- Decoration & 100-Asset Kakashi Visual Pack -->
-    <string name="mobile_decor_title">Decor &amp; 100-Asset Pack</string>
-    <string name="mobile_decor_accent_label">Color accent theme</string>
+    <string name="mobile_decor_title">Color, Motion &amp; 100-Asset Studio</string>
+    <string name="mobile_decor_accent_label">Aurora color theme</string>
+    <string name="mobile_decor_motion_label">Live motion &amp; effects</string>
     <string name="mobile_decor_motif_label">Header emblem motif</string>
     <string name="mobile_decor_gallery_label">All %1$d optimized vector assets</string>
 

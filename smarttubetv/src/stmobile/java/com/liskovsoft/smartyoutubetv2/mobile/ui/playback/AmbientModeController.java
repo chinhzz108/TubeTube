@@ -13,7 +13,9 @@ import android.view.ViewGroup;
 
 import androidx.annotation.Nullable;
 
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiPaletteEngine;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileAmbientPrefs;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDecorPrefs;
 
 /**
  * Low-overhead Ambient Mode glow behind the portrait player metadata panel.
@@ -163,8 +165,8 @@ final class AmbientModeController {
     private void animateToColor(int targetColor, boolean darkTheme) {
         if (!mRunning || mGradient == null || mGlowView == null) return;
         final int from = mCurrentColor;
-        final int topAlpha = darkTheme ? 105 : 42;
-        final int midAlpha = darkTheme ? 38 : 14;
+        final int topAlpha = darkTheme ? 132 : 54;
+        final int midAlpha = darkTheme ? 54 : 20;
         if (!mAppliedOnce) {
             mAppliedOnce = true;
             mCurrentColor = targetColor;
@@ -194,8 +196,12 @@ final class AmbientModeController {
 
     private void applyGradient(int rgb, int topAlpha, int midAlpha) {
         if (mGradient == null) return;
+        Context ctx = mHost.getContext();
+        int midRgb = ctx != null
+                ? KakashiPaletteEngine.blendColors(rgb, MobileDecorPrefs.getAccentPack(ctx).accentSecondary, 0.22f)
+                : rgb;
         mGradientColors[0] = AmbientColorPolicy.withAlpha(rgb, topAlpha);
-        mGradientColors[1] = AmbientColorPolicy.withAlpha(rgb, midAlpha);
+        mGradientColors[1] = AmbientColorPolicy.withAlpha(midRgb, midAlpha);
         mGradientColors[2] = 0x00000000;
         mGradient.setColors(mGradientColors);
         if (mGlowView != null) {

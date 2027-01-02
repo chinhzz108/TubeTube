@@ -26,6 +26,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.ChannelPresenter;
 import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiMotion;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiPaletteEngine;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.channel.ChannelFastLoader;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileCardAvatarPrefs;
 import com.liskovsoft.smartyoutubetv2.tv.R;
@@ -65,6 +66,7 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
     private boolean mAdaptiveStyles;
     private boolean mVerticalShorts;
     private int mActivePreviewPos = -1;
+    private int mLastAnimatedPos = -1;
     private RequestOptions mThumbOptsVideo;
     private RequestOptions mPreviewOptsVideo;
     private RequestOptions mThumbOptsShort;
@@ -220,6 +222,7 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
 
     public void setVideos(List<Video> videos) {
         mActivePreviewPos = -1;
+        mLastAnimatedPos = -1;
         mVideos.clear();
         if (videos != null) {
             mVideos.addAll(videos);
@@ -335,6 +338,7 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
     }
 
     public void clear() {
+        mLastAnimatedPos = -1;
         mVideos.clear();
         notifyDataSetChanged();
     }
@@ -419,12 +423,33 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
                     holder.touchDown = true;
                     holder.touchSeq++;
                     holder.pressedVideo = holder.boundVideo;
+                    if (v == holder.itemView) {
+                        v.animate().cancel();
+                        v.animate().scaleX(0.975f).scaleY(0.975f)
+                                .setDuration(85)
+                                .setInterpolator(KakashiMotion.FAST_OUT_SLOW_IN)
+                                .start();
+                    }
                 } else if (action == MotionEvent.ACTION_CANCEL) {
                     holder.touchDown = false;
                     holder.touchSeq++;
                     holder.pressedVideo = null;
+                    if (v == holder.itemView) {
+                        v.animate().cancel();
+                        v.animate().scaleX(1f).scaleY(1f)
+                                .setDuration(140)
+                                .setInterpolator(KakashiMotion.SMOOTH_DECEL)
+                                .start();
+                    }
                 } else if (action == MotionEvent.ACTION_UP) {
                     holder.touchDown = false;
+                    if (v == holder.itemView) {
+                        v.animate().cancel();
+                        v.animate().scaleX(1f).scaleY(1f)
+                                .setDuration(140)
+                                .setInterpolator(KakashiMotion.SMOOTH_DECEL)
+                                .start();
+                    }
                     final int seq = holder.touchSeq;
                     // Double-post runs strictly after Android's single-posted PerformClick so
                     // fast taps retain mid-tap SWR protection while horizontal drags self-clear.
@@ -578,6 +603,15 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
         String badge = video.badge;
         if (badge != null && !badge.isEmpty()) {
             holder.duration.setText(badge);
+            boolean liveBadge = video.isLive || KakashiPaletteEngine.isLiveBadgeText(badge);
+            int pl = holder.duration.getPaddingLeft();
+            int pt = holder.duration.getPaddingTop();
+            int pr = holder.duration.getPaddingRight();
+            int pb = holder.duration.getPaddingBottom();
+            holder.duration.setBackgroundResource(
+                    liveBadge ? R.drawable.bg_live_badge_vivid : R.drawable.mobile_badge_bg);
+            holder.duration.setPadding(pl, pt, pr, pb);
+            holder.duration.setTextColor(liveBadge ? 0xFFFFFFFF : 0xFFE8EEF5);
             holder.duration.setVisibility(View.VISIBLE);
         } else {
             holder.duration.setVisibility(View.GONE);
@@ -591,6 +625,18 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
 
         if (holder.more != null) {
             holder.more.setVisibility(mLongClick != null ? View.VISIBLE : View.GONE);
+        }
+        // Subtle entrance glide only for cards scrolling into view past the first screenful.
+        if (position > mLastAnimatedPos) {
+            if (mLastAnimatedPos >= 0) {
+                KakashiMotion.animateCardEntrance(holder.itemView);
+            }
+            mLastAnimatedPos = position;
+        } else {
+            holder.itemView.setAlpha(1f);
+            holder.itemView.setTranslationY(0f);
+            holder.itemView.setScaleX(1f);
+            holder.itemView.setScaleY(1f);
         }
     }
 
@@ -694,6 +740,11 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardAdapter.View
 
     @Override
     public void onViewRecycled(@NonNull ViewHolder holder) {
+        holder.itemView.animate().cancel();
+        holder.itemView.setAlpha(1f);
+        holder.itemView.setTranslationY(0f);
+        holder.itemView.setScaleX(1f);
+        holder.itemView.setScaleY(1f);
         if (holder.avatarCallback != null) {
             mActiveCallbacks.remove(holder.avatarCallback);
             ChannelAvatarLoader.instance().cancel(holder.avatarChannelId, holder.avatarCallback);

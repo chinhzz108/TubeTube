@@ -4699,8 +4699,14 @@ public class MobilePlaybackFragment extends PlaybackFragment {
     private void bindPanelAction(Activity activity, int viewId, int actionId) {
         View view = activity.findViewById(viewId);
         if (view != null) {
-            view.setOnClickListener(v ->
-                    PlaybackPresenter.instance(getContext()).onButtonClicked(actionId, currentButtonState(actionId)));
+            view.setOnClickListener(v -> {
+                if (actionId == R.id.action_subscribe || actionId == R.id.action_playlist_add) {
+                    KakashiMotion.likeBurst(v);
+                } else {
+                    KakashiMotion.hapticTick(v);
+                }
+                PlaybackPresenter.instance(getContext()).onButtonClicked(actionId, currentButtonState(actionId));
+            });
         }
     }
 

@@ -16,369 +16,390 @@
     android:orientation="vertical"
     android:background="@color/mobile_background">
 
-    <!-- Kakashi Tactical Top Bar (no sidebar hamburger clutter) -->
-    <LinearLayout
+    <!-- Living Aurora Prism Header Container (Top Bar + Quick-Section Strips float over animated mesh) -->
+    <FrameLayout
+        android:id="@+id/home_header_frame"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingStart="14dp"
-        android:paddingEnd="8dp"
+        android:layout_height="wrap_content"
         android:background="@color/mobile_primary">
 
-        <ImageView
-            android:id="@+id/btn_brand"
-            android:layout_width="30dp"
-            android:layout_height="30dp"
-            android:layout_marginEnd="10dp"
-            android:src="@drawable/ic_brand_logo"
-            android:contentDescription="@string/app_name" />
+        <com.liskovsoft.smartyoutubetv2.mobile.ui.base.AuroraHeaderView
+            android:id="@+id/home_aurora_bg"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
 
-        <TextView
-            android:id="@+id/toolbar_title"
-            android:layout_width="0dp"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:singleLine="true"
-            android:ellipsize="end"
-            android:text="@string/app_name"
-            android:textColor="@color/mobile_text_primary"
-            android:textSize="19sp"
-            android:textStyle="bold"
-            android:letterSpacing="0.01" />
+            android:orientation="vertical">
 
-        <ImageView
-            android:id="@+id/toolbar_motif"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
-            android:layout_marginEnd="8dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/tt_asset_motif_chidori_bolt"
-            android:contentDescription="@string/mobile_decor_title" />
-
-        <ImageView
-            android:id="@+id/btn_offline"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_marginEnd="6dp"
-            android:padding="9dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_modern_save"
-            android:tint="@color/mobile_text_primary"
-            android:contentDescription="@string/mobile_offline_drawer_entry"
-            android:background="@drawable/bg_kakashi_search_pill" />
-
-        <FrameLayout
-            android:id="@+id/btn_notifications"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_marginEnd="6dp"
-            android:background="@drawable/bg_kakashi_search_pill"
-            android:contentDescription="@string/header_notifications">
-
-            <ImageView
-                android:layout_width="21dp"
-                android:layout_height="21dp"
-                android:layout_gravity="center"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_nav_notifications"
-                android:tint="@color/mobile_text_primary"
-                android:contentDescription="@null" />
-
-            <View
-                android:id="@+id/notifications_badge"
-                android:layout_width="8dp"
-                android:layout_height="8dp"
-                android:layout_gravity="top|end"
-                android:layout_marginTop="7dp"
-                android:layout_marginEnd="7dp"
-                android:background="@drawable/bg_kakashi_unread_dot"
-                android:visibility="gone" />
-        </FrameLayout>
-
-        <ImageView
-            android:id="@+id/btn_search"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_marginEnd="6dp"
-            android:padding="9dp"
-            android:scaleType="fitCenter"
-            android:src="@android:drawable/ic_menu_search"
-            android:tint="@color/mobile_text_primary"
-            android:contentDescription="@string/mobile_search_hint"
-            android:background="@drawable/bg_kakashi_search_pill" />
-
-        <FrameLayout
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:padding="2dp"
-            android:background="@drawable/tt_asset_deco_avatar_ring">
-
-            <ImageView
-                android:id="@+id/btn_account"
+            <!-- Kakashi Tactical Top Bar (no sidebar hamburger clutter) -->
+            <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:padding="5dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/browse_title_account"
-                android:tint="@color/mobile_text_primary"
-                android:contentDescription="@string/mobile_account_hint"
-                android:background="@drawable/avatar_circle_bg" />
-        </FrameLayout>
-    </LinearLayout>
-
-    <!-- 1-tap Incognito Mode status banner -->
-    <TextView
-        android:id="@+id/incognito_banner"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="#FF172536"
-        android:gravity="center"
-        android:paddingStart="14dp"
-        android:paddingEnd="14dp"
-        android:paddingTop="7dp"
-        android:paddingBottom="7dp"
-        android:text="@string/mobile_incognito_banner"
-        android:textColor="#FF38BDF8"
-        android:textSize="12sp"
-        android:textStyle="bold"
-        android:visibility="gone" />
-
-    <!-- Watch History management bar (search, pause/resume, clear all) -->
-    <LinearLayout
-        android:id="@+id/history_toolbar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:background="@color/mobile_primary"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp"
-        android:paddingTop="6dp"
-        android:paddingBottom="8dp"
-        android:visibility="gone">
-
-        <EditText
-            android:id="@+id/history_search_input"
-            android:layout_width="match_parent"
-            android:layout_height="38dp"
-            android:background="@drawable/bg_kakashi_search_pill"
-            android:hint="@string/mobile_history_search_hint"
-            android:imeOptions="actionSearch"
-            android:inputType="text"
-            android:maxLines="1"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
-            android:textColor="@color/mobile_text_primary"
-            android:textColorHint="@color/mobile_text_secondary"
-            android:textSize="13sp" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="horizontal"
-            android:gravity="center_vertical">
-
-            <TextView
-                android:id="@+id/btn_history_pause"
-                android:layout_width="0dp"
-                android:layout_height="34dp"
-                android:layout_weight="1"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/bg_sort_chip"
-                android:gravity="center"
-                android:maxLines="1"
-                android:ellipsize="end"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:text="@string/mobile_history_pause"
-                android:textColor="@color/mobile_text_primary"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btn_history_clear"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:background="@drawable/bg_sort_chip"
-                android:gravity="center"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:text="@string/mobile_history_clear_all"
-                android:textColor="#FFF87171"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-    </LinearLayout>
-
-    <!-- User Playlists shortcut bar: Watch Later, Liked Videos, Manage, Saved Offline -->
-    <HorizontalScrollView
-        android:id="@+id/playlists_toolbar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/mobile_primary"
-        android:scrollbars="none"
-        android:overScrollMode="never"
-        android:visibility="gone">
-
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="10dp">
-
-            <TextView
-                android:id="@+id/btn_playlists_watch_later"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/tt_asset_deco_chip_watch_later"
+                android:layout_height="56dp"
+                android:orientation="horizontal"
                 android:gravity="center_vertical"
-                android:paddingStart="12dp"
-                android:paddingEnd="14dp"
-                android:text="@string/mobile_watch_later_title"
-                android:textColor="@color/mobile_text_primary"
-                android:textSize="12sp"
-                android:textStyle="bold" />
+                android:paddingStart="14dp"
+                android:paddingEnd="8dp"
+                android:background="@android:color/transparent">
 
-            <TextView
-                android:id="@+id/btn_playlists_liked"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/tt_asset_deco_chip_liked"
-                android:gravity="center_vertical"
-                android:paddingStart="12dp"
-                android:paddingEnd="14dp"
-                android:text="@string/mobile_liked_videos_title"
-                android:textColor="@color/mobile_text_primary"
-                android:textSize="12sp"
-                android:textStyle="bold" />
+                <ImageView
+                    android:id="@+id/btn_brand"
+                    android:layout_width="30dp"
+                    android:layout_height="30dp"
+                    android:layout_marginEnd="10dp"
+                    android:src="@drawable/ic_brand_logo"
+                    android:contentDescription="@string/app_name" />
 
-            <TextView
-                android:id="@+id/btn_playlists_manage"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/bg_sort_chip"
-                android:gravity="center_vertical"
-                android:paddingStart="12dp"
-                android:paddingEnd="14dp"
-                android:text="@string/mobile_playlist_manage_title"
-                android:textColor="@color/mobile_text_primary"
-                android:textSize="12sp"
-                android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/toolbar_title"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:singleLine="true"
+                    android:ellipsize="end"
+                    android:text="@string/app_name"
+                    android:textColor="@color/mobile_text_primary"
+                    android:textSize="19.5sp"
+                    android:textStyle="bold"
+                    android:letterSpacing="0.01" />
 
+                <ImageView
+                    android:id="@+id/toolbar_motif"
+                    android:layout_width="28dp"
+                    android:layout_height="28dp"
+                    android:layout_marginEnd="8dp"
+                    android:padding="2dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/tt_asset_motif_chidori_bolt"
+                    android:contentDescription="@string/mobile_decor_title" />
+
+                <ImageView
+                    android:id="@+id/btn_offline"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="6dp"
+                    android:padding="9dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_modern_save"
+                    android:tint="@color/mobile_text_primary"
+                    android:contentDescription="@string/mobile_offline_drawer_entry"
+                    android:background="@drawable/bg_kakashi_search_pill" />
+
+                <FrameLayout
+                    android:id="@+id/btn_notifications"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_kakashi_search_pill"
+                    android:contentDescription="@string/header_notifications">
+
+                    <ImageView
+                        android:layout_width="21dp"
+                        android:layout_height="21dp"
+                        android:layout_gravity="center"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_nav_notifications"
+                        android:tint="@color/mobile_text_primary"
+                        android:contentDescription="@null" />
+
+                    <View
+                        android:id="@+id/notifications_badge"
+                        android:layout_width="8dp"
+                        android:layout_height="8dp"
+                        android:layout_gravity="top|end"
+                        android:layout_marginTop="7dp"
+                        android:layout_marginEnd="7dp"
+                        android:background="@drawable/bg_kakashi_unread_dot"
+                        android:visibility="gone" />
+                </FrameLayout>
+
+                <ImageView
+                    android:id="@+id/btn_search"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="6dp"
+                    android:padding="9dp"
+                    android:scaleType="fitCenter"
+                    android:src="@android:drawable/ic_menu_search"
+                    android:tint="@color/mobile_text_primary"
+                    android:contentDescription="@string/mobile_search_hint"
+                    android:background="@drawable/bg_kakashi_search_pill" />
+
+                <FrameLayout
+                    android:id="@+id/btn_account_ring"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:padding="2.5dp"
+                    android:background="@drawable/tt_asset_deco_avatar_ring">
+
+                    <ImageView
+                        android:id="@+id/btn_account"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:padding="5dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/browse_title_account"
+                        android:tint="@color/mobile_text_primary"
+                        android:contentDescription="@string/mobile_account_hint"
+                        android:background="@drawable/avatar_circle_bg" />
+                </FrameLayout>
+            </LinearLayout>
+
+            <!-- 1-tap Incognito Mode status banner -->
             <TextView
-                android:id="@+id/btn_playlists_offline"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:background="@drawable/bg_sort_chip"
+                android:id="@+id/incognito_banner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="#CC172536"
                 android:gravity="center"
                 android:paddingStart="14dp"
                 android:paddingEnd="14dp"
-                android:text="@string/mobile_offline_drawer_entry"
-                android:textColor="@color/mobile_text_primary"
+                android:paddingTop="7dp"
+                android:paddingBottom="7dp"
+                android:text="@string/mobile_incognito_banner"
+                android:textColor="#FF38BDF8"
                 android:textSize="12sp"
-                android:textStyle="bold" />
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <!-- Watch History management bar (search, pause/resume, clear all) -->
+            <LinearLayout
+                android:id="@+id/history_toolbar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:background="@android:color/transparent"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="8dp"
+                android:visibility="gone">
+
+                <EditText
+                    android:id="@+id/history_search_input"
+                    android:layout_width="match_parent"
+                    android:layout_height="38dp"
+                    android:background="@drawable/bg_kakashi_search_pill"
+                    android:hint="@string/mobile_history_search_hint"
+                    android:imeOptions="actionSearch"
+                    android:inputType="text"
+                    android:maxLines="1"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:textColor="@color/mobile_text_primary"
+                    android:textColorHint="@color/mobile_text_secondary"
+                    android:textSize="13sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                    <TextView
+                        android:id="@+id/btn_history_pause"
+                        android:layout_width="0dp"
+                        android:layout_height="34dp"
+                        android:layout_weight="1"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_sort_chip"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:ellipsize="end"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:text="@string/mobile_history_pause"
+                        android:textColor="@color/mobile_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btn_history_clear"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:background="@drawable/bg_sort_chip"
+                        android:gravity="center"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="@string/mobile_history_clear_all"
+                        android:textColor="#FFF87171"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- User Playlists shortcut bar: Watch Later, Liked Videos, Manage, Saved Offline -->
+            <HorizontalScrollView
+                android:id="@+id/playlists_toolbar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@android:color/transparent"
+                android:scrollbars="none"
+                android:overScrollMode="never"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="10dp">
+
+                    <TextView
+                        android:id="@+id/btn_playlists_watch_later"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/tt_asset_deco_chip_watch_later"
+                        android:gravity="center_vertical"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="14dp"
+                        android:text="@string/mobile_watch_later_title"
+                        android:textColor="@color/mobile_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btn_playlists_liked"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/tt_asset_deco_chip_liked"
+                        android:gravity="center_vertical"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="14dp"
+                        android:text="@string/mobile_liked_videos_title"
+                        android:textColor="@color/mobile_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btn_playlists_manage"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_sort_chip"
+                        android:gravity="center_vertical"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="14dp"
+                        android:text="@string/mobile_playlist_manage_title"
+                        android:textColor="@color/mobile_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btn_playlists_offline"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:background="@drawable/bg_sort_chip"
+                        android:gravity="center"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="@string/mobile_offline_drawer_entry"
+                        android:textColor="@color/mobile_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </HorizontalScrollView>
+
+            <!-- Bell Notifications Inbox filter bar (All / Comments & Replies / New videos) -->
+            <HorizontalScrollView
+                android:id="@+id/notifications_toolbar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@android:color/transparent"
+                android:scrollbars="none"
+                android:overScrollMode="never"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="10dp">
+
+                    <TextView
+                        android:id="@+id/notif_filter_all"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_sort_chip"
+                        android:gravity="center"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="@string/mobile_notif_filter_all"
+                        android:textColor="@color/mobile_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/notif_filter_comments"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_sort_chip"
+                        android:gravity="center"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="@string/mobile_notif_filter_comments"
+                        android:textColor="@color/mobile_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/notif_filter_uploads"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:background="@drawable/bg_sort_chip"
+                        android:gravity="center"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="@string/mobile_notif_filter_uploads"
+                        android:textColor="@color/mobile_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </HorizontalScrollView>
+
+            <!-- Kakashi Quick-Section Pill Strip (replaces the old sidebar cleanly) -->
+            <HorizontalScrollView
+                android:id="@+id/kakashi_section_strip"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@android:color/transparent"
+                android:scrollbars="none"
+                android:overScrollMode="never"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/section_pills_container"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="10dp" />
+            </HorizontalScrollView>
         </LinearLayout>
-    </HorizontalScrollView>
+    </FrameLayout>
 
-    <!-- Bell Notifications Inbox filter bar (All / Comments & Replies / New videos) -->
-    <HorizontalScrollView
-        android:id="@+id/notifications_toolbar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/mobile_primary"
-        android:scrollbars="none"
-        android:overScrollMode="never"
-        android:visibility="gone">
-
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="10dp">
-
-            <TextView
-                android:id="@+id/notif_filter_all"
-                android:layout_width="wrap_content"
-                android:layout_height="32dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/bg_sort_chip"
-                android:gravity="center"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:text="@string/mobile_notif_filter_all"
-                android:textColor="@color/mobile_text_primary"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/notif_filter_comments"
-                android:layout_width="wrap_content"
-                android:layout_height="32dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/bg_sort_chip"
-                android:gravity="center"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:text="@string/mobile_notif_filter_comments"
-                android:textColor="@color/mobile_text_primary"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/notif_filter_uploads"
-                android:layout_width="wrap_content"
-                android:layout_height="32dp"
-                android:background="@drawable/bg_sort_chip"
-                android:gravity="center"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:text="@string/mobile_notif_filter_uploads"
-                android:textColor="@color/mobile_text_primary"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-    </HorizontalScrollView>
-
-    <!-- Kakashi Quick-Section Pill Strip (replaces the old sidebar cleanly) -->
-    <HorizontalScrollView
-        android:id="@+id/kakashi_section_strip"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/mobile_primary"
-        android:scrollbars="none"
-        android:overScrollMode="never"
-        android:visibility="gone">
-
-        <LinearLayout
-            android:id="@+id/section_pills_container"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="10dp" />
-    </HorizontalScrollView>
-
-    <!-- Vibrant Kakashi theme gradient accent line -->
+    <!-- Vibrant Kakashi 3-stop neon theme gradient accent line -->
     <View
         android:id="@+id/toolbar_accent_line"
         android:layout_width="match_parent"
-        android:layout_height="2dp"
-        android:background="@drawable/tt_asset_theme_chidori_banner" />
+        android:layout_height="2.5dp"
+        android:background="@drawable/tt_theme_prism_banner" />
 
     <!-- Feed content area -->
     <FrameLayout

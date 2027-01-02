@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.mobile.ui.miniplayer;
 
 import android.app.Activity;
+import android.content.res.ColorStateList;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.LayoutInflater;
@@ -16,15 +17,21 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import androidx.core.widget.ImageViewCompat;
+
 import com.bumptech.glide.Glide;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.views.PlaybackView;
 import com.liskovsoft.smartyoutubetv2.common.app.views.ViewManager;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.AnimatedGradientBorderDrawable;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiMotion;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiPaletteEngine;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.MiniEqualizerView;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.SwipePhysicsPolicy;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.MobilePlaybackFragment;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.playback.ModernSeekBar;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDecorPrefs;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 
 /**
@@ -42,8 +49,12 @@ public final class MiniPlayerBar {
     private final ImageView mPoster;
     private final TextView mTitle;
     private final TextView mChannel;
+    private final MiniEqualizerView mEqualizer;
     private final ProgressBar mProgress;
     private final ImageButton mPlayPause;
+    private final AnimatedGradientBorderDrawable mBorderDrawable;
+    private MobileDecorPrefs.AccentPack mAppliedPack;
+    private MobileDecorPrefs.MotionLevel mAppliedMotion;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final Runnable mPoll = this::poll;
     private final Runnable mStateListener = this::onStateChanged;
@@ -58,8 +69,17 @@ public final class MiniPlayerBar {
         mPoster = root.findViewById(R.id.mini_player_poster);
         mTitle = root.findViewById(R.id.mini_player_title);
         mChannel = root.findViewById(R.id.mini_player_channel);
+        mEqualizer = root.findViewById(R.id.mini_player_eq);
         mProgress = root.findViewById(R.id.mini_player_progress);
         mPlayPause = root.findViewById(R.id.mini_player_play_pause);
+
+        float d = activity.getResources().getDisplayMetrics().density;
+        boolean dark = KakashiPaletteEngine.isDarkTheme(activity);
+        int fill = dark ? 0xF2151E2A : 0xF5FFFFFF;
+        mBorderDrawable = new AnimatedGradientBorderDrawable(
+                16f * d, 1.5f * d, fill, dark ? 34 : 24, false);
+        mRoot.setBackground(mBorderDrawable);
+        syncDecorTheme();
 
         KakashiMotion.clipRounded(mRoot, 16f);
         KakashiMotion.clipRounded(mPoster, 10f);
@@ -277,6 +297,7 @@ public final class MiniPlayerBar {
 
     public void onResume() {
         mResumed = true;
+        syncDecorTheme();
         MiniPlayerState.addListener(mStateListener);
         mHandler.removeCallbacks(mPoll);
         poll();
@@ -285,16 +306,41 @@ public final class MiniPlayerBar {
     public void onPause() {
         mResumed = false;
         mHandler.removeCallbacks(mPoll);
+        mBorderDrawable.stop();
+        if (mEqualizer != null) {
+            mEqualizer.setPlaying(false);
+        }
     }
 
     public void onStop() {
         MiniPlayerState.removeListener(mStateListener);
         mHandler.removeCallbacks(mPoll);
+        mBorderDrawable.stop();
+        if (mEqualizer != null) {
+            mEqualizer.setPlaying(false);
+        }
         resetVelocity();
         mRoot.animate().cancel();
         mRoot.setTranslationX(0f);
         mRoot.setTranslationY(0f);
         mRoot.setAlpha(1f);
+    }
+
+    private void syncDecorTheme() {
+        MobileDecorPrefs.AccentPack pack = MobileDecorPrefs.getAccentPack(mActivity);
+        MobileDecorPrefs.MotionLevel motion = MobileDecorPrefs.getMotionLevel(mActivity);
+        if (pack == mAppliedPack && motion == mAppliedMotion) {
+            return;
+        }
+        mAppliedPack = pack;
+        mAppliedMotion = motion;
+        boolean dark = KakashiPaletteEngine.isDarkTheme(mActivity);
+        mBorderDrawable.setPalette(pack, motion);
+        if (mEqualizer != null) {
+            mEqualizer.setPalette(pack, motion);
+        }
+        ImageViewCompat.setImageTintList(mPlayPause, ColorStateList.valueOf(pack.accentColor));
+        mProgress.setProgressDrawable(KakashiPaletteEngine.createMiniProgressDrawable(pack, dark));
     }
 
     private void onStateChanged() {
@@ -326,7 +372,16 @@ public final class MiniPlayerBar {
         if (!MiniPlayerPolicy.shouldShowBar(minimised, video != null, view != null, initialized)) {
             mVisible = false;
             mRoot.setVisibility(View.GONE);
+            mBorderDrawable.stop();
+            if (mEqualizer != null) {
+                mEqualizer.setPlaying(false);
+            }
             return;
+        }
+
+        syncDecorTheme();
+        if (mResumed) {
+            mBorderDrawable.start();
         }
 
         if (!mVisible) {
@@ -355,7 +410,11 @@ public final class MiniPlayerBar {
         String title = video.getTitleFull() != null ? video.getTitleFull() : video.getTitle();
         mTitle.setText(title != null ? title : "");
         mChannel.setText(video.getAuthor() != null ? video.getAuthor() : "");
-        mPlayPause.setImageResource(view.getPlayWhenReady() ? R.drawable.ic_mini_pause : R.drawable.ic_mini_play);
+        boolean playing = view.getPlayWhenReady();
+        mPlayPause.setImageResource(playing ? R.drawable.ic_mini_pause : R.drawable.ic_mini_play);
+        if (mEqualizer != null) {
+            mEqualizer.setPlaying(mResumed && playing);
+        }
         long duration = view.getDurationMs();
         long position = view.getPositionMs();
         mProgress.setProgress(duration > 0 ? (int) (1000L * Math.max(0L, position) / duration) : 0);
@@ -399,6 +458,10 @@ public final class MiniPlayerBar {
         MiniPlayerState.setMinimised(false);
         mVisible = false;
         mRoot.setVisibility(View.GONE);
+        mBorderDrawable.stop();
+        if (mEqualizer != null) {
+            mEqualizer.setPlaying(false);
+        }
         mPosterUrl = null;
         if (!mActivity.isFinishing()
                 && (android.os.Build.VERSION.SDK_INT < 17 || !mActivity.isDestroyed())) {

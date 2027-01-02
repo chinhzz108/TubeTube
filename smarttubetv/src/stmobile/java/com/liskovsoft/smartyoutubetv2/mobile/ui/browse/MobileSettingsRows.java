@@ -404,8 +404,9 @@ public final class MobileSettingsRows {
     private static String decorSummary(Context ctx) {
         boolean vi = MobileNotificationsLoader.isVietnamese(ctx);
         MobileDecorPrefs.AccentPack pack = MobileDecorPrefs.getAccentPack(ctx);
+        MobileDecorPrefs.MotionLevel motion = MobileDecorPrefs.getMotionLevel(ctx);
         MobileDecorPrefs.HeaderMotif motif = MobileDecorPrefs.getHeaderMotif(ctx);
-        return pack.displayName(vi) + " · " + motif.displayName(vi);
+        return pack.displayName(vi) + " · " + motion.displayName(vi) + " · " + motif.displayName(vi);
     }
 
     private static String themeSummary(Context ctx) {

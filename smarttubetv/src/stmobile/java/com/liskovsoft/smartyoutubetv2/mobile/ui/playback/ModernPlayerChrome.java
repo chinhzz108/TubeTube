@@ -41,10 +41,13 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.views.PlaybackView;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.track.SubtitleTrack;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.AnimatedGradientBorderDrawable;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiMotion;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.SparkBurstOverlay;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.SheetDragDismissHelper;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileAmbientPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileAudioFxPrefs;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDecorPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobilePlayerStylePrefs;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.liskovsoft.smartyoutubetv2.tv.ui.playback.other.VideoPlayerGlue;
@@ -76,7 +79,6 @@ final class ModernPlayerChrome {
     private static final int POLL_VISIBLE_MS = 200;
     private static final int POLL_HIDDEN_MS = 2_500;
     private static final int SEEK_MAX = 10_000;
-    private static final int ACTIVE_TINT = 0xFF38BDF8; // Kakashi Chidori cyan active tint
     private static final int SHEET_MAX_WIDTH_DP = 560;
     private static final int SHEET_ROW_HEIGHT_DP = 52;
     private static final int PREVIEW_WIDTH_DP = 160;
@@ -91,6 +93,7 @@ final class ModernPlayerChrome {
     private final ImageButton mCc;
     private final ImageButton mPrevious;
     private final ImageButton mPlayPause;
+    private final AnimatedGradientBorderDrawable mPlayPauseRing;
     private final ImageButton mNext;
     private final TextView mTime;
     private final View mLivePill;
@@ -171,6 +174,11 @@ final class ModernPlayerChrome {
         mCc = mRoot.findViewById(R.id.modern_cc);
         mPrevious = mRoot.findViewById(R.id.modern_previous);
         mPlayPause = mRoot.findViewById(R.id.modern_play_pause);
+        float d = activity.getResources().getDisplayMetrics().density;
+        mPlayPauseRing = new AnimatedGradientBorderDrawable(
+                40f * d, 2.0f * d, 0x7A090E16, 36, true);
+        mPlayPause.setBackground(mPlayPauseRing);
+        refreshPlayPausePalette();
         mNext = mRoot.findViewById(R.id.modern_next);
         mTime = mRoot.findViewById(R.id.modern_time);
         mLivePill = mRoot.findViewById(R.id.modern_live_pill);
@@ -251,15 +259,22 @@ final class ModernPlayerChrome {
         });
         mChannel.setOnClickListener(v -> clickAction(R.id.action_channel));
         mLike.setOnClickListener(v -> {
+            KakashiMotion.likeBurst(v);
             mHost.noteUserLikeInteraction();
             clickAction(R.id.action_thumbs_up);
         });
         mDislike.setOnClickListener(v -> {
+            KakashiMotion.popBounce(v);
             mHost.noteUserLikeInteraction();
             clickAction(R.id.action_thumbs_down);
         });
         mRoot.findViewById(R.id.modern_comments).setOnClickListener(v -> clickAction(R.id.action_chat));
-        mRoot.findViewById(R.id.modern_save).setOnClickListener(v -> clickAction(R.id.action_playlist_add));
+        mRoot.findViewById(R.id.modern_save).setOnClickListener(v -> {
+            KakashiMotion.hapticTick(v);
+            KakashiMotion.popBounce(v);
+            SparkBurstOverlay.burstFrom(v, null);
+            clickAction(R.id.action_playlist_add);
+        });
         mRoot.findViewById(R.id.modern_share).setOnClickListener(v -> MobileShareDialog.show(mActivity)); // "start at" option (#83)
         mRoot.findViewById(R.id.modern_more_videos).setOnClickListener(v -> openUpNextSheet());
 
@@ -430,6 +445,7 @@ final class ModernPlayerChrome {
         mHandler.removeCallbacks(mPoll);
         mHandler.removeCallbacks(mHideUnlockPill);
         mHandler.removeCallbacks(mRefreshQualityBadge);
+        mPlayPauseRing.stop();
         mSheetDrag.cancel();
         cancelSeeking();
     }
@@ -438,6 +454,7 @@ final class ModernPlayerChrome {
     void destroy() {
         mPolling = false;
         mHandler.removeCallbacksAndMessages(null);
+        mPlayPauseRing.stop();
         mSheetDrag.cancel();
         dismissSheetImmediate();
         mStoryboard.init(null, 0);
@@ -465,6 +482,9 @@ final class ModernPlayerChrome {
             mChromeShown = show;
             mHost.syncSpinnerVisibility();
             if (show) {
+                refreshPlayPausePalette();
+                mSeek.refreshDecorTheme();
+                mPlayPauseRing.start();
                 KakashiMotion.fadeIn(mRoot, 150);
                 // Immediately switch back to 200ms smooth seekbar polling when controls become visible.
                 if (mPolling) {
@@ -472,6 +492,7 @@ final class ModernPlayerChrome {
                     mHandler.postDelayed(mPoll, POLL_VISIBLE_MS);
                 }
             } else {
+                mPlayPauseRing.stop();
                 KakashiMotion.fadeOut(mRoot, View.GONE, 190);
             }
         } else if (show && (mRoot.getVisibility() != View.VISIBLE || mRoot.getAlpha() < 0.99f)) {
@@ -1590,9 +1611,19 @@ final class ModernPlayerChrome {
         return mHost.getButtonState(id) == PlayerUI.BUTTON_ON;
     }
 
-    private static void tint(ImageView view, boolean active) {
+    private int activeAccentColor() {
+        return MobileDecorPrefs.getAccentPack(mActivity).accentColor;
+    }
+
+    private void refreshPlayPausePalette() {
+        mPlayPauseRing.setPalette(
+                MobileDecorPrefs.getAccentPack(mActivity),
+                MobileDecorPrefs.getMotionLevel(mActivity));
+    }
+
+    private void tint(ImageView view, boolean active) {
         if (active) {
-            view.setColorFilter(ACTIVE_TINT);
+            view.setColorFilter(activeAccentColor());
         } else {
             view.clearColorFilter();
         }
@@ -1651,7 +1682,7 @@ final class ModernPlayerChrome {
                         && MobileAmbientPrefs.isEnabled(mActivity));
             // Keep colorful duotone player assets vibrant; highlight their label text when toggled on.
             tint(holder.icon, highlightToggle && !duotoneIcon);
-            holder.label.setTextColor(highlightToggle && duotoneIcon ? ACTIVE_TINT : 0xFFFFFFFF);
+            holder.label.setTextColor(highlightToggle && duotoneIcon ? activeAccentColor() : 0xFFFFFFFF);
             CharSequence label = action.getLabel1() != null ? action.getLabel1() : action.getLabel2();
             holder.label.setText(label != null ? label : "");
             holder.itemView.setOnClickListener(v -> {

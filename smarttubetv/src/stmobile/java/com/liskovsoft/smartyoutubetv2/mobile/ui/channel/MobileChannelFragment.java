@@ -49,10 +49,15 @@ import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineDialogs;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineDownloads;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineSupport;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.AnimatedGradientBorderDrawable;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.AuroraHeaderView;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiMotion;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiPaletteEngine;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardAdapter;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs.MobileVideoActionsSheet;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.main.AppResumeRecoveryPolicy;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.miniplayer.MiniPlayerTasks;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDecorPrefs;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileShortsPrefs;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
@@ -88,6 +93,10 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
     private ImageView mBellButton;
     private AppBarLayout mAppBar;
     private View mHeaderView;
+    private AuroraHeaderView mChannelAurora;
+    private View mChannelAccentLine;
+    private View mAvatarRing;
+    private AnimatedGradientBorderDrawable mAvatarRingDrawable;
     private ImageView mAvatarView;
     private TextView mHeaderNameView;
     private TextView mSubsHeaderView;
@@ -154,9 +163,13 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
         mBellButton = (ImageView) view.findViewById(R.id.btn_bell);
         mAppBar = view.findViewById(R.id.channel_appbar);
         mHeaderView = view.findViewById(R.id.channel_header);
+        mChannelAurora = view.findViewById(R.id.channel_aurora_bg);
+        mChannelAccentLine = view.findViewById(R.id.channel_accent_line);
+        mAvatarRing = view.findViewById(R.id.channel_avatar_ring);
         mAvatarView = view.findViewById(R.id.channel_avatar);
         mHeaderNameView = view.findViewById(R.id.channel_header_name);
         mSubsHeaderView = view.findViewById(R.id.channel_subs);
+        applyDecorTheme();
 
         view.findViewById(R.id.btn_back).setOnClickListener(v -> {
             if (getActivity() != null) {
@@ -538,13 +551,21 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
         int top = mSubscribeButton.getPaddingTop();
         int right = mSubscribeButton.getPaddingRight();
         int bottom = mSubscribeButton.getPaddingBottom();
-        mSubscribeButton.setBackgroundResource(
-                mSubscribed ? R.drawable.bg_subscribe_pill_active : R.drawable.bg_subscribe_pill);
+        Context ctx = getContext();
+        if (mSubscribed) {
+            mSubscribeButton.setBackgroundResource(R.drawable.bg_subscribe_pill_active);
+            mSubscribeButton.setTextColor(getResources().getColor(R.color.mobile_text_secondary));
+        } else if (ctx != null) {
+            MobileDecorPrefs.AccentPack pack = MobileDecorPrefs.getAccentPack(ctx);
+            mSubscribeButton.setBackground(KakashiPaletteEngine.createSubscribeCtaDrawable(
+                    pack, ctx.getResources().getDisplayMetrics().density));
+            mSubscribeButton.setTextColor(KakashiPaletteEngine.bestOnGradientTextColor(
+                    pack.accentColor, pack.accentSecondary));
+        } else {
+            mSubscribeButton.setBackgroundResource(R.drawable.bg_subscribe_pill);
+            mSubscribeButton.setTextColor(0xFFFFFFFF);
+        }
         mSubscribeButton.setPadding(left, top, right, bottom);
-
-        mSubscribeButton.setTextColor(mSubscribed
-                ? getResources().getColor(R.color.mobile_text_secondary)
-                : 0xFFFFFFFF);
     }
 
     private void toggleSubscribe() {
@@ -574,6 +595,11 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
 
         updateSubscribeButton();
         updateBellButton();
+        if (nextSubscribed && mSubscribeButton != null) {
+            KakashiMotion.likeBurst(mSubscribeButton);
+        } else if (mSubscribeButton != null) {
+            KakashiMotion.hapticTick(mSubscribeButton);
+        }
 
         Observable<Void> observable = prevSubscribed
                 ? mItemService.unsubscribeObserve(channelId) : mItemService.subscribeObserve(channelId);
@@ -758,6 +784,13 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
     @Override
     public void onResume() {
         super.onResume();
+        applyDecorTheme();
+        if (mChannelAurora != null) {
+            mChannelAurora.setPaused(false);
+        }
+        if (mAvatarRingDrawable != null) {
+            mAvatarRingDrawable.start();
+        }
         consumePendingFastSessionIfAny();
         // Back from the player: the presenter pushes changed percent-watched as ACTION_SYNC.
         // Skip the first resume (right after creation) so it doesn't consume the changes
@@ -766,6 +799,52 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
             mPresenter.onViewResumed();
         }
         mFragmentCreated = false;
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        if (mChannelAurora != null) {
+            mChannelAurora.setPaused(true);
+        }
+        if (mAvatarRingDrawable != null) {
+            mAvatarRingDrawable.stop();
+        }
+    }
+
+    private void applyDecorTheme() {
+        Context ctx = getContext();
+        if (ctx == null) return;
+        MobileDecorPrefs.AccentPack pack = MobileDecorPrefs.getAccentPack(ctx);
+        MobileDecorPrefs.MotionLevel motion = MobileDecorPrefs.getMotionLevel(ctx);
+        float d = ctx.getResources().getDisplayMetrics().density;
+        if (mChannelAurora != null) {
+            mChannelAurora.applyDecor(pack, motion);
+            mChannelAurora.setPaused(!isResumed());
+        }
+        if (mChannelAccentLine != null) {
+            mChannelAccentLine.setBackground(KakashiPaletteEngine.createGradientBarDrawable(pack));
+        }
+        if (mAvatarRing != null) {
+            if (mAvatarRingDrawable == null) {
+                mAvatarRingDrawable = new AnimatedGradientBorderDrawable(
+                        35f * d, 2.2f * d, 0x00000000, 0, true);
+                mAvatarRing.setBackground(mAvatarRingDrawable);
+            }
+            mAvatarRingDrawable.setPalette(pack, motion);
+            if (isResumed()) {
+                mAvatarRingDrawable.start();
+            }
+        }
+        if (mTabs != null) {
+            int idleColor = getResources().getColor(R.color.mobile_text_secondary);
+            mTabs.setSelectedTabIndicatorColor(pack.accentColor);
+            mTabs.setTabTextColors(idleColor, pack.accentColor);
+        }
+        if (mSwipeRefresh != null) {
+            mSwipeRefresh.setColorSchemeColors(pack.accentColor, pack.accentSecondary, pack.accentTertiary);
+        }
+        updateSubscribeButton();
     }
 
     @Override
@@ -808,6 +887,16 @@ public class MobileChannelFragment extends Fragment implements ChannelView {
         mBellButton = null;
         mAppBar = null;
         mHeaderView = null;
+        if (mChannelAurora != null) {
+            mChannelAurora.setPaused(true);
+            mChannelAurora = null;
+        }
+        if (mAvatarRingDrawable != null) {
+            mAvatarRingDrawable.stop();
+            mAvatarRingDrawable = null;
+        }
+        mAvatarRing = null;
+        mChannelAccentLine = null;
         mAvatarView = null;
         mHeaderNameView = null;
         mSubsHeaderView = null;

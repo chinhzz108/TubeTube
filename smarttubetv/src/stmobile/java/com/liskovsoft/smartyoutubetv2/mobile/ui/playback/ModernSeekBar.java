@@ -1,22 +1,31 @@
 package com.liskovsoft.smartyoutubetv2.mobile.ui.playback;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.RadialGradient;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
 import android.widget.SeekBar;
 
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.SeekBarSegment;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiMotion;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiPaletteEngine;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDecorPrefs;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Kakashi Modern player seek bar: crisp Chidori cyan fill, SponsorBlock & chapter marks,
- * and dynamic track thickening while actively scrubbing for confident one-handed precision.
+ * Kakashi Aurora Modern player seek bar: vibrant 3-stop theme-reactive neon gradient progress,
+ * glowing radial halo around the thumb while scrubbing, SponsorBlock & chapter marks, and
+ * smooth animated track thickening for confident one-handed precision.
  */
 public class ModernSeekBar extends SeekBar {
     private static final float MIN_MARK_DP = 4f;
@@ -25,12 +34,20 @@ public class ModernSeekBar extends SeekBar {
 
     private final List<Mark> mMarks = new ArrayList<>();
     private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint mProgressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint mHaloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Matrix mHaloMatrix = new Matrix();
     private final RectF mRect = new RectF();
+    private final float mDensity;
     private final float mMinMarkPx;
     private final float mNormalTrackPx;
     private final float mActiveTrackPx;
-    private final int mProgressColor;
+    private MobileDecorPrefs.AccentPack mPack = MobileDecorPrefs.AccentPack.PRISM;
+    private RadialGradient mHaloShader;
+    private float mShaderWidth = -1f;
+    private float mScrubFraction;
     private boolean mScrubbing;
+    private ValueAnimator mScrubAnimator;
 
     private static final class Mark {
         final float start;
@@ -54,36 +71,82 @@ public class ModernSeekBar extends SeekBar {
 
     public ModernSeekBar(Context context, AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
-        float density = context.getResources().getDisplayMetrics().density;
-        mMinMarkPx = MIN_MARK_DP * density;
-        mNormalTrackPx = 3.5f * density;
-        mActiveTrackPx = 6f * density;
-        mProgressColor = context.getResources().getColor(com.liskovsoft.smartyoutubetv2.tv.R.color.brand_accent);
+        mDensity = context.getResources().getDisplayMetrics().density;
+        mMinMarkPx = MIN_MARK_DP * mDensity;
+        mNormalTrackPx = 3.5f * mDensity;
+        mActiveTrackPx = 6.5f * mDensity;
+        if (!isInEditMode()) {
+            mPack = MobileDecorPrefs.getAccentPack(context);
+        }
+        mProgressPaint.setColor(mPack.accentColor);
+    }
+
+    /** Re-reads the active theme pack so live palette switches reflect immediately on the seek bar. */
+    public void refreshDecorTheme() {
+        Context ctx = getContext();
+        if (ctx == null) return;
+        MobileDecorPrefs.AccentPack latest = MobileDecorPrefs.getAccentPack(ctx);
+        if (latest != mPack) {
+            mPack = latest;
+            mShaderWidth = -1f;
+            mHaloShader = null;
+            mProgressPaint.setColor(mPack.accentColor);
+            invalidate();
+        }
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (!isEnabled()) {
             if (mScrubbing) {
-                mScrubbing = false;
-                invalidate();
+                setScrubbing(false);
             }
             return false;
         }
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                mScrubbing = true;
-                invalidate();
+                setScrubbing(true);
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                mScrubbing = false;
-                invalidate();
+                setScrubbing(false);
                 break;
             default:
                 break;
         }
         return super.onTouchEvent(event);
+    }
+
+    private void setScrubbing(boolean scrubbing) {
+        if (mScrubbing == scrubbing) return;
+        mScrubbing = scrubbing;
+        if (mScrubAnimator != null) {
+            mScrubAnimator.cancel();
+            mScrubAnimator = null;
+        }
+        float target = scrubbing ? 1f : 0f;
+        if (!KakashiPaletteEngine.areSystemAnimatorsEnabled()) {
+            mScrubFraction = target;
+            invalidate();
+            return;
+        }
+        mScrubAnimator = ValueAnimator.ofFloat(mScrubFraction, target);
+        mScrubAnimator.setDuration(140L);
+        mScrubAnimator.setInterpolator(KakashiMotion.FAST_OUT_SLOW_IN);
+        mScrubAnimator.addUpdateListener(anim -> {
+            mScrubFraction = (float) anim.getAnimatedValue();
+            invalidate();
+        });
+        mScrubAnimator.start();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        if (mScrubAnimator != null) {
+            mScrubAnimator.cancel();
+            mScrubAnimator = null;
+        }
+        super.onDetachedFromWindow();
     }
 
     public void addSegments(List<SeekBarSegment> segments) {
@@ -153,23 +216,37 @@ public class ModernSeekBar extends SeekBar {
         return (int) Math.max(0L, Math.min((long) max, scaled));
     }
 
+    private void ensureProgressShader(float left, float right) {
+        float width = right - left;
+        if (width <= 0f || Math.abs(width - mShaderWidth) < 0.5f) {
+            return;
+        }
+        mShaderWidth = width;
+        mProgressPaint.setShader(new LinearGradient(
+                left, 0f, right, 0f,
+                new int[] { mPack.accentColor, mPack.accentSecondary, mPack.accentTertiary },
+                new float[] { 0f, 0.58f, 1f },
+                Shader.TileMode.CLAMP));
+    }
+
     @Override
     protected synchronized void onDraw(Canvas canvas) {
         float trackWidth = getWidth() - getPaddingLeft() - getPaddingRight();
         if (trackWidth <= 0f) {
             return;
         }
-        float trackHeight = mScrubbing ? mActiveTrackPx : mNormalTrackPx;
+        float trackHeight = mNormalTrackPx + (mActiveTrackPx - mNormalTrackPx) * mScrubFraction;
         float left = getPaddingLeft();
         float right = left + trackWidth;
-        float top = getPaddingTop() + (getHeight() - getPaddingTop() - getPaddingBottom() - trackHeight) / 2f;
+        float centerY = getPaddingTop() + (getHeight() - getPaddingTop() - getPaddingBottom()) * 0.5f;
+        float top = centerY - trackHeight * 0.5f;
         float bottom = top + trackHeight;
         int max = Math.max(getMax(), 1);
         int clampedProgress = Math.min(Math.max(getProgress(), 0), max);
         int clampedBuffered = Math.min(Math.max(getSecondaryProgress(), clampedProgress), max);
         float progressX = left + trackWidth * clampedProgress / max;
         float bufferedX = left + trackWidth * clampedBuffered / max;
-        float radius = trackHeight / 2f;
+        float radius = trackHeight * 0.5f;
 
         // 1. Base unbuffered track
         mPaint.setColor(TRACK_COLOR);
@@ -183,11 +260,11 @@ public class ModernSeekBar extends SeekBar {
             canvas.drawRoundRect(mRect, radius, radius, mPaint);
         }
 
-        // 3. Played Chidori cyan progress fill
+        // 3. Vibrant 3-stop Aurora/Neon gradient played progress fill
         if (progressX > left) {
-            mPaint.setColor(mProgressColor);
+            ensureProgressShader(left, right);
             mRect.set(left, top, progressX, bottom);
-            canvas.drawRoundRect(mRect, radius, radius, mPaint);
+            canvas.drawRoundRect(mRect, radius, radius, mProgressPaint);
         }
 
         for (int i = 0, n = mMarks.size(); i < n; i++) {
@@ -197,6 +274,23 @@ public class ModernSeekBar extends SeekBar {
             mPaint.setColor(mark.color);
             canvas.drawRect(startX, top, endX, bottom, mPaint);
         }
+
+        // 4. Soft neon radial halo around the thumb (zero allocations per frame via cached shader+Matrix)
+        float haloRadius = (9f + 7f * mScrubFraction) * mDensity;
+        int haloAlpha = Math.round(72f + 108f * mScrubFraction);
+        if (mHaloShader == null) {
+            mHaloShader = new RadialGradient(
+                    0f, 0f, 1f,
+                    mPack.accentColor,
+                    0x00000000,
+                    Shader.TileMode.CLAMP);
+            mHaloPaint.setShader(mHaloShader);
+        }
+        mHaloMatrix.setScale(haloRadius, haloRadius);
+        mHaloMatrix.postTranslate(progressX, centerY);
+        mHaloShader.setLocalMatrix(mHaloMatrix);
+        mHaloPaint.setAlpha(haloAlpha);
+        canvas.drawCircle(progressX, centerY, haloRadius, mHaloPaint);
 
         drawThumb(canvas);
     }

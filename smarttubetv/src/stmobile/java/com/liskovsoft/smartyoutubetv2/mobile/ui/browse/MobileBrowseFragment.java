@@ -74,7 +74,11 @@ import com.liskovsoft.smartyoutubetv2.mobile.offline.MobileOfflineActivity;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineDialogs;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineDownloads;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineSupport;
+import android.animation.ObjectAnimator;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.AnimatedGradientBorderDrawable;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.AuroraHeaderView;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiMotion;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiPaletteEngine;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.SwipeInterceptLinearLayout;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs.MobilePlaylistManager;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs.MobileVideoActionsSheet;
@@ -117,6 +121,12 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
     private TextView mToolbarTitle;
     private ImageView mToolbarMotif;
     private View mToolbarAccentLine;
+    private AuroraHeaderView mHomeAurora;
+    private View mAccountRing;
+    private AnimatedGradientBorderDrawable mAccountRingDrawable;
+    private AnimatedGradientBorderDrawable mNavPillDrawable;
+    private ObjectAnimator mMotifPulseAnim;
+    private int mActiveNotifFilterMode = MobileNotificationsParser.FILTER_ALL;
     private ImageView mAccountView;
     private View mNotificationsBadge;
     private TextView mIncognitoBanner;
@@ -213,6 +223,8 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         mToolbarTitle = view.findViewById(R.id.toolbar_title);
         mToolbarMotif = view.findViewById(R.id.toolbar_motif);
         mToolbarAccentLine = view.findViewById(R.id.toolbar_accent_line);
+        mHomeAurora = view.findViewById(R.id.home_aurora_bg);
+        mAccountRing = view.findViewById(R.id.btn_account_ring);
         mSectionStrip = view.findViewById(R.id.kakashi_section_strip);
         mSectionPillsContainer = view.findViewById(R.id.section_pills_container);
 
@@ -221,6 +233,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
                 Activity act = getActivity();
                 if (act != null && !act.isFinishing()) {
                     KakashiMotion.hapticTick(v);
+                    KakashiMotion.popBounce(v);
                     MobileAssetGalleryDialog.show(act, this::applyDecorTheme);
                 }
             });
@@ -466,6 +479,15 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         updateIncognitoBanner();
         updateHistoryPauseButton();
         applyDecorTheme();
+        if (mHomeAurora != null) {
+            mHomeAurora.setPaused(false);
+        }
+        if (mNavPillDrawable != null) {
+            mNavPillDrawable.start();
+        }
+        if (mAccountRingDrawable != null) {
+            mAccountRingDrawable.start();
+        }
         final long resumeEpoch = MobileApplication.getResumeEpoch();
         final boolean returningFromBackground = resumeEpoch != mHandledResumeEpoch;
         final long bgMs = returningFromBackground ? MobileApplication.getLastBackgroundDurationMs() : 0L;
@@ -554,6 +576,16 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
     @Override
     public void onPause() {
         super.onPause();
+        if (mHomeAurora != null) {
+            mHomeAurora.setPaused(true);
+        }
+        if (mNavPillDrawable != null) {
+            mNavPillDrawable.stop();
+        }
+        if (mAccountRingDrawable != null) {
+            mAccountRingDrawable.stop();
+        }
+        mMotifPulseAnim = KakashiMotion.syncBreathingPulse(mToolbarMotif, mMotifPulseAnim, false);
         mCacheHandler.removeCallbacks(mTriggerInlinePreview);
         if (mGridAdapter != null) {
             mGridAdapter.clearActivePreview();
@@ -600,8 +632,22 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         mEmptyContainer = null;
         mEmptyButton = null;
         mToolbarTitle = null;
+        mMotifPulseAnim = KakashiMotion.syncBreathingPulse(mToolbarMotif, mMotifPulseAnim, false);
         mToolbarMotif = null;
         mToolbarAccentLine = null;
+        if (mHomeAurora != null) {
+            mHomeAurora.setPaused(true);
+            mHomeAurora = null;
+        }
+        if (mNavPillDrawable != null) {
+            mNavPillDrawable.stop();
+            mNavPillDrawable = null;
+        }
+        if (mAccountRingDrawable != null) {
+            mAccountRingDrawable.stop();
+            mAccountRingDrawable = null;
+        }
+        mAccountRing = null;
         mAccountView = null;
         mNotificationsBadge = null;
         mIncognitoBanner = null;
@@ -819,6 +865,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
             updateBottomNavSelection(section.getId());
             if (mToolbarTitle != null) {
                 mToolbarTitle.setText(section.getTitle());
+                applyToolbarTitleGradient();
             }
             return;
         }
@@ -851,6 +898,7 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         updateSectionToolbars(section.getId());
         if (mToolbarTitle != null) {
             mToolbarTitle.setText(section.getTitle());
+            applyToolbarTitleGradient();
         }
         if (section.getId() == MediaGroup.TYPE_NOTIFICATIONS) {
             setupNotificationsInboxView();
@@ -1117,13 +1165,25 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         if (mPillViews.isEmpty() || mSectionStrip == null || getContext() == null) {
             return;
         }
-        int activeTextColor = ContextCompat.getColor(getContext(), R.color.brand_accent_on);
-        int idleTextColor = ContextCompat.getColor(getContext(), R.color.mobile_text_primary);
+        Context ctx = getContext();
+        MobileDecorPrefs.AccentPack pack = MobileDecorPrefs.getAccentPack(ctx);
+        boolean dark = KakashiPaletteEngine.isDarkTheme(ctx);
+        float density = ctx.getResources().getDisplayMetrics().density;
+        int activeTextColor = KakashiPaletteEngine.bestOnGradientTextColor(pack.accentColor, pack.accentSecondary);
+        int idleTextColor = ContextCompat.getColor(ctx, R.color.mobile_text_primary);
         View selectedPill = null;
         for (int i = 0; i < mPillViews.size(); i++) {
             boolean selected = mPillSectionIds.get(i) == sectionId;
             TextView pill = mPillViews.get(i);
+            int pl = pill.getPaddingLeft();
+            int pt = pill.getPaddingTop();
+            int pr = pill.getPaddingRight();
+            int pb = pill.getPaddingBottom();
             pill.setSelected(selected);
+            pill.setBackground(selected
+                    ? KakashiPaletteEngine.createSelectedPillDrawable(pack, density)
+                    : KakashiPaletteEngine.createIdleChipDrawable(pack, dark, density));
+            pill.setPadding(pl, pt, pr, pb);
             pill.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
             pill.setTextColor(selected ? activeTextColor : idleTextColor);
             if (selected) {
@@ -1268,30 +1328,70 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         return BrowseBottomNavPolicy.isTabSelected(tabIdx, sectionId, isHideShorts());
     }
 
-    /** Applies the user's chosen Kakashi Color Accent Pack and Header Emblem Motif live. */
+    /** Applies the user's chosen Aurora Prism Color Accent Pack, Motion Level, and Header Motif live. */
     private void applyDecorTheme() {
         Context ctx = getContext();
         if (ctx == null) return;
         MobileDecorPrefs.AccentPack pack = MobileDecorPrefs.getAccentPack(ctx);
+        MobileDecorPrefs.MotionLevel motion = MobileDecorPrefs.getMotionLevel(ctx);
         MobileDecorPrefs.HeaderMotif motif = MobileDecorPrefs.getHeaderMotif(ctx);
-        if (mToolbarAccentLine != null) {
-            mToolbarAccentLine.setBackgroundResource(pack.bannerResId);
+        boolean dark = KakashiPaletteEngine.isDarkTheme(ctx);
+        float d = ctx.getResources().getDisplayMetrics().density;
+
+        if (mHomeAurora != null) {
+            mHomeAurora.applyDecor(pack, motion);
+            mHomeAurora.setPaused(!isResumed());
         }
+        if (mToolbarAccentLine != null) {
+            mToolbarAccentLine.setBackground(KakashiPaletteEngine.createGradientBarDrawable(pack));
+        }
+        applyToolbarTitleGradient();
         if (mNavSlidePill != null) {
-            mNavSlidePill.setBackgroundResource(pack.pillResId);
+            if (mNavPillDrawable == null) {
+                int fill = dark ? 0x26101826 : 0x22FFFFFF;
+                mNavPillDrawable = new AnimatedGradientBorderDrawable(
+                        16f * d, 1.35f * d, fill, dark ? 76 : 56, false);
+                mNavSlidePill.setBackground(mNavPillDrawable);
+            }
+            mNavPillDrawable.setPalette(pack, motion);
+            if (isResumed()) {
+                mNavPillDrawable.start();
+            }
+        }
+        if (mAccountRing != null) {
+            if (mAccountRingDrawable == null) {
+                mAccountRingDrawable = new AnimatedGradientBorderDrawable(
+                        20f * d, 1.9f * d, 0x00000000, 0, true);
+                mAccountRing.setBackground(mAccountRingDrawable);
+            }
+            mAccountRingDrawable.setPalette(pack, motion);
+            if (isResumed()) {
+                mAccountRingDrawable.start();
+            }
         }
         if (mSwipeRefresh != null) {
-            mSwipeRefresh.setColorSchemeColors(pack.accentColor);
+            mSwipeRefresh.setColorSchemeColors(pack.accentColor, pack.accentSecondary, pack.accentTertiary);
         }
         if (mToolbarMotif != null) {
             if (motif.drawableResId != 0) {
                 mToolbarMotif.setImageResource(motif.drawableResId);
                 mToolbarMotif.setVisibility(View.VISIBLE);
+                mMotifPulseAnim = KakashiMotion.syncBreathingPulse(mToolbarMotif, mMotifPulseAnim, isResumed());
             } else {
+                mMotifPulseAnim = KakashiMotion.syncBreathingPulse(mToolbarMotif, mMotifPulseAnim, false);
                 mToolbarMotif.setVisibility(View.GONE);
             }
         }
         updateBottomNavSelection(mCurrentSectionId);
+        updateSectionPillSelection(mCurrentSectionId);
+        updateNotificationFilterChips(mActiveNotifFilterMode);
+    }
+
+    private void applyToolbarTitleGradient() {
+        Context ctx = getContext();
+        if (ctx == null || mToolbarTitle == null) return;
+        KakashiPaletteEngine.applyGradientText(
+                mToolbarTitle, MobileDecorPrefs.getAccentPack(ctx), KakashiPaletteEngine.isDarkTheme(ctx));
     }
 
     private void updateBottomNavSelection(int sectionId) {
@@ -1846,9 +1946,13 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
     }
 
     private void updateNotificationFilterChips(int activeMode) {
+        mActiveNotifFilterMode = activeMode;
         Context ctx = getContext();
         if (ctx == null) return;
-        int activeColor = ContextCompat.getColor(ctx, R.color.brand_accent_on);
+        MobileDecorPrefs.AccentPack pack = MobileDecorPrefs.getAccentPack(ctx);
+        boolean dark = KakashiPaletteEngine.isDarkTheme(ctx);
+        float density = ctx.getResources().getDisplayMetrics().density;
+        int activeColor = KakashiPaletteEngine.bestOnGradientTextColor(pack.accentColor, pack.accentSecondary);
         int idleColor = ContextCompat.getColor(ctx, R.color.mobile_text_primary);
         TextView[] chips = { mNotifFilterAll, mNotifFilterComments, mNotifFilterUploads };
         int[] modes = {
@@ -1859,7 +1963,15 @@ public class MobileBrowseFragment extends Fragment implements BrowseView, MediaS
         for (int i = 0; i < chips.length; i++) {
             if (chips[i] == null) continue;
             boolean sel = modes[i] == activeMode;
+            int pl = chips[i].getPaddingLeft();
+            int pt = chips[i].getPaddingTop();
+            int pr = chips[i].getPaddingRight();
+            int pb = chips[i].getPaddingBottom();
             chips[i].setSelected(sel);
+            chips[i].setBackground(sel
+                    ? KakashiPaletteEngine.createSelectedPillDrawable(pack, density)
+                    : KakashiPaletteEngine.createIdleChipDrawable(pack, dark, density));
+            chips[i].setPadding(pl, pt, pr, pb);
             chips[i].setTextColor(sel ? activeColor : idleColor);
         }
     }

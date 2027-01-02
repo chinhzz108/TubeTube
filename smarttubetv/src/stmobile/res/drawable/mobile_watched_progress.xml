@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Kakashi Sharingan crimson watched progress bar along thumbnail bottom. -->
+<!-- Vibrant neon crimson-to-amber watched progress bar along thumbnail bottom. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:id="@android:id/background">
         <shape android:shape="rectangle">
@@ -9,7 +9,12 @@
     <item android:id="@android:id/progress">
         <clip>
             <shape android:shape="rectangle">
-                <solid android:color="@color/kakashi_sharingan" />
+                <gradient
+                    android:angle="0"
+                    android:startColor="#FFFF2D55"
+                    android:centerColor="#FFEC4899"
+                    android:endColor="#FFF59E0B"
+                    android:type="linear" />
             </shape>
         </clip>
     </item>

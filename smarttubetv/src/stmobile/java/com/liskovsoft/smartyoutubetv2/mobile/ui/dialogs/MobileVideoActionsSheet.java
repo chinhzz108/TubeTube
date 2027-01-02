@@ -38,6 +38,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineDownloads;
 import com.liskovsoft.smartyoutubetv2.mobile.offline.OfflineSupport;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiMotion;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiPaletteEngine;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.browse.CardChannelNavigationPolicy;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardAdapter;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.browse.VideoCardMetaPolicy;
@@ -179,9 +180,10 @@ public final class MobileVideoActionsSheet {
         }
         container.addView(header);
 
-        // 3. Active Kakashi theme accent strip
+        // 3. Active Aurora Prism theme gradient strip
         View accentLine = new View(activity);
-        accentLine.setBackgroundResource(MobileDecorPrefs.getAccentPack(activity).bannerResId);
+        accentLine.setBackground(KakashiPaletteEngine.createGradientBarDrawable(
+                MobileDecorPrefs.getAccentPack(activity)));
         LinearLayout.LayoutParams lineLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.round(2 * d));
         lineLp.bottomMargin = Math.round(6 * d);

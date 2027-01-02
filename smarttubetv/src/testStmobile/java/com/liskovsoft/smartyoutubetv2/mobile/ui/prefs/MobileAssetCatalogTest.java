@@ -43,7 +43,8 @@ public class MobileAssetCatalogTest {
 
     @Test
     public void accentPacksAndHeaderMotifsResolveCleanly() {
-        assertEquals(6, MobileDecorPrefs.AccentPack.values().length);
+        assertEquals(8, MobileDecorPrefs.AccentPack.values().length);
+        assertEquals(3, MobileDecorPrefs.MotionLevel.values().length);
         assertEquals(13, MobileDecorPrefs.HeaderMotif.values().length);
 
         for (MobileDecorPrefs.AccentPack pack : MobileDecorPrefs.AccentPack.values()) {
@@ -51,9 +52,23 @@ public class MobileAssetCatalogTest {
             assertEquals(pack, MobileDecorPrefs.AccentPack.fromId(pack.name()));
             assertTrue(!pack.displayName(false).isEmpty());
             assertTrue(!pack.displayName(true).isEmpty());
+            int[] stops = pack.paletteStops();
+            assertEquals(3, stops.length);
+            for (int stop : stops) {
+                assertEquals("Palette stop must be opaque ARGB", 0xFF, (stop >>> 24) & 0xFF);
+            }
         }
-        assertEquals(MobileDecorPrefs.AccentPack.CHIDORI, MobileDecorPrefs.AccentPack.fromId(null));
-        assertEquals(MobileDecorPrefs.AccentPack.CHIDORI, MobileDecorPrefs.AccentPack.fromId("unknown"));
+        assertEquals(MobileDecorPrefs.AccentPack.PRISM, MobileDecorPrefs.AccentPack.fromId(null));
+        assertEquals(MobileDecorPrefs.AccentPack.PRISM, MobileDecorPrefs.AccentPack.fromId("unknown"));
+
+        for (MobileDecorPrefs.MotionLevel level : MobileDecorPrefs.MotionLevel.values()) {
+            assertEquals(level, MobileDecorPrefs.MotionLevel.fromId(level.id));
+            assertEquals(level, MobileDecorPrefs.MotionLevel.fromId(level.name()));
+            assertTrue(!level.displayName(false).isEmpty());
+            assertTrue(!level.displayName(true).isEmpty());
+        }
+        assertEquals(MobileDecorPrefs.MotionLevel.VIBRANT, MobileDecorPrefs.MotionLevel.fromId(null));
+        assertEquals(MobileDecorPrefs.MotionLevel.VIBRANT, MobileDecorPrefs.MotionLevel.fromId("invalid"));
 
         for (MobileDecorPrefs.HeaderMotif motif : MobileDecorPrefs.HeaderMotif.values()) {
             assertEquals(motif, MobileDecorPrefs.HeaderMotif.fromId(motif.id));

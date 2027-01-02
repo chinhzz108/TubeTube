@@ -16,6 +16,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsItem;
 import com.liskovsoft.smartyoutubetv2.common.misc.AppDataSourceManager;
+import com.liskovsoft.smartyoutubetv2.mobile.ui.base.KakashiPaletteEngine;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.base.MobileActivity;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.dialogs.SettingsSearchTarget;
 import com.liskovsoft.smartyoutubetv2.mobile.ui.prefs.MobileDecorPrefs;
@@ -76,7 +77,8 @@ public class MobileSettingsActivity extends MobileActivity {
 
     private void applyDecorAccentLine() {
         if (mAccentLine != null) {
-            mAccentLine.setBackgroundResource(MobileDecorPrefs.getAccentPack(this).bannerResId);
+            mAccentLine.setBackground(KakashiPaletteEngine.createGradientBarDrawable(
+                    MobileDecorPrefs.getAccentPack(this)));
         }
     }
 
